@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "^x\\.querencia\\.art$"
+        }
+      ],
+      "destination": "https://x.0xque.com/:path*",
+      "permanent": false
+    }
+  ]
+}
