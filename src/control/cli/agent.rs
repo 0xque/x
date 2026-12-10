@@ -607,6 +607,31 @@ pub(super) fn run(command: AgentCommand) -> u8 {
                 ProjectCli::AliasRemove { id, alias, output } => {
                     (ProjectCommand::AliasRemove { id, alias }, output)
                 }
+                ProjectCli::TaskList { project, output } => {
+                    (ProjectCommand::TaskList { project }, output)
+                }
+                ProjectCli::TaskSet {
+                    project,
+                    id,
+                    name,
+                    readiness,
+                    argv,
+                    output,
+                } => (
+                    ProjectCommand::TaskSet {
+                        project,
+                        id,
+                        name,
+                        argv,
+                        readiness,
+                    },
+                    output,
+                ),
+                ProjectCli::TaskRemove {
+                    project,
+                    id,
+                    output,
+                } => (ProjectCommand::TaskRemove { project, id }, output),
                 ProjectCli::Forget { id, output } => (ProjectCommand::Forget { id }, output),
             };
             (AgentAction::Projects { command }, output)

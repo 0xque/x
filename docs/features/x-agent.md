@@ -311,6 +311,35 @@ credential patterns in the path and title and asks for Work approval. This is
 fetches the page or forwards page contents. Direct tab and screen capture
 still require separately permissioned adapters.
 
+### Owner-configured project tasks
+
+X now has a separate local task registry for developer commands associated with
+an already registered project. This is configuration only in this slice: saving
+a task does not execute it and does not grant a model command authority.
+
+A task is pinned to the registered project's stable UUID and contains a safe
+task ID, display name, argv array and optional readiness URL. X never stores a
+shell command string. The first program is restricted to an explicit developer
+tool allowlist (npm, pnpm, yarn, bun, cargo, node, deno, python, python3, uv);
+shells, sudo and executable paths are refused. Arguments are bounded printable
+argv items and are passed as data, not parsed by a shell.
+
+Optional readiness is restricted to HTTP loopback with an explicit port. X
+normalizes localhost to 127.0.0.1 and rejects remote hosts, HTTPS, credentials,
+fragments and implicit ports. That makes readiness suitable for a future
+verified local development-server edge without becoming a general URL or
+network capability.
+
+Owner controls are explicit CLI configuration: project task-list, task-set and
+task-remove. Task-set requires a final double-dash separator before the program
+and argv, so X options cannot be confused with task arguments.
+
+Project deletion also removes its task metadata and reports a cleanup error
+rather than silently leaving stale task authority. The Decider and remote
+planner do not receive an API for authoring argv or readiness values. Supervised
+process ownership, Stop, and readiness verification are deliberately a
+subsequent implementation slice.
+
 ### Owner-approved isolated project tests
 
 `x agent workflow test-project <registered-project-id> <suite>` plans a bounded,
