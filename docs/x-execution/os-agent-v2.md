@@ -1,0 +1,250 @@
+# X: voice-controlled OS agent implementation
+
+Working specification: **11 December 2026, Asia/Kolkata**. This record implements
+the owner's latest request to extend the actual X repository through tested,
+reviewable changes. It is the continuation entry point for that request; older
+dated audits retain their original evidence.
+
+## Product and source boundary
+
+X is an input method: finalized speech → typed plan → permission checks →
+execution → verification → a small visual result. The intended product has no
+chat interface, spoken answers or artificial personality. Ordinary dictation
+must remain ordinary dictation. Auto mode requires an explicit configured
+command trigger. Local transcription remains the foundation.
+
+The initial repository baseline is
+[`8ce0d204547955e46a36b5978be63f8bd7fb8907`](https://github.com/0xque/x/commit/8ce0d204547955e46a36b5978be63f8bd7fb8907)
+on `0xque/x:main`. The old `0xQuerencia/x` name in some inherited documents is
+historical; the connected repository metadata identifies `0xque/x` as canonical.
+The open PRs at the start were #237, #248 and #249: a dated Linux measurement
+record and two landing-hostname changes. None is a prerequisite for the source
+changes here. The laptop checkout is older than this baseline and is preserved;
+native validation uses an isolated worktree.
+
+This is a substantial existing application, not a blank project. Reuse its
+typed actions, native adapters, workflow graph, scoped grants, cancellation,
+provider isolation, native Rune UI and final-transcript ownership. Keep model,
+dependency and UI migrations separate unless a verified incompatibility makes
+them necessary. The pinned dependencies are retained for this focused agent
+milestone, rather than combining it with an unrelated upstream Rune migration.
+
+The complete requested product is **not finished**. In particular, a larger
+capability registry, general natural-language DAG construction, GitHub writes,
+broader file/productivity controls, live model evaluation and installed-desktop
+acceptance remain work. An existing experimental Gemini talkback entry point
+conflicts with the new silent product requirement and must be retired as an
+explicit product change; it is not part of the new execution flow.
+
+## Documentation map
+
+Use the existing repository structure instead of maintaining eight duplicate
+top-level descriptions:
+
+| Requested deliverable | Authoritative location for this work |
+|---|---|
+| Research | [OS agent research](os-agent-v2-research.md), with primary sources and unmeasured comparisons labeled |
+| Architecture | The architecture section below, the [feature index](../features/README.md), and the linked source |
+| Implementation ledger | The milestone ledger below and the PR's actual commit/check links |
+| Capabilities | The current audit below and [X behavior map](../features/x-agent.md); a generated full registry is still open |
+| Design | [Existing native design system](../design-system.md), with the silent-product constraints below |
+| Security | The execution boundaries below, [grants](../../crates/x-agent/src/grants.rs), and exact action validation |
+| Testing | The reproducible checks and evidence section below; physical acceptance remains separate |
+| Roadmap | [ROADMAP.md](../../ROADMAP.md) links here; prior package IDs remain in the [earlier ledger](remaining-roadmap.md) |
+
+## Current implementation audit
+
+These classifications describe inspected implementation, not a supported-platform
+certificate. The baseline core suite actually ran: 745 library tests and one
+corpus test passed; 16 tests across all targets were ignored. The passing corpus
+contains 255 lines including comments and at least 200 negative dictation cases.
+It is a deterministic parser corpus, not measured model accuracy.
+
+| Area | Baseline classification and actual source | Remaining gap |
+|---|---|---|
+| Local transcription and dictation | Implemented, insufficient physical verification for this revision: `src/transcription`, `src/linux/dictation.rs`, `src/dictation` | Real microphone, endpoint, language, accuracy and latency acceptance on the owner's machine |
+| Dictate / Actions / Work / Auto / Smart | Implemented, with a broken Linux authority boundary: `src/agent_host.rs`, `src/linux/dictation.rs` | Route original final speech before optional transformations; pin the mode at capture |
+| Wake words and hands-free capture | Implemented with unsafe partial-completion behavior: `src/agent_host/wake.rs` | Duration limits and stream interruptions must discard partial commands; noise recovery must remain explicit |
+| Typed Actions | Implemented and covered by core tests: `crates/x-agent/src/tools.rs` | Metadata is split between action methods, adapters and help text; no comprehensive schema-generated catalog |
+| Choice-only Decider | Partial: `decision.rs`, `decider.rs` | Baseline selects one action and explicitly rejects multiple actions; compound grounding and full-plan choices are needed |
+| Deterministic compound commands | Implemented: `tools::plan_rules`, `tools/sequence.rs` | Five ordered actions, supported grammar and literal rules; not arbitrary conditional planning |
+| Foreground Actions execution | Implemented with a broken compound-target boundary: `service/planning.rs`, `service/execution.rs` | Baseline binds native window identity only for standalone requests |
+| Permissions and evidence | Implemented and tested core boundaries: `grants.rs`, `service/policy.rs`, `tools/outcome.rs` | Every added capability still needs exact scope, policy, cancellation and verification coverage |
+| Native windows/workspaces | Implemented but platform acceptance incomplete: `wm`, including Hyprland/Sway/X11/KWin adapters | Broader monitor, geometry and layout commands; target-specific live acceptance |
+| Audio, brightness and media | Partial: `sys.rs` | Eight operation variants; readbacks exist for volume/mute/brightness/play-pause, while track transitions remain unverified |
+| Browser | Partial: `browser_tab.rs`, `computer.rs`, `desktop` | Some tab actions dispatch keys; bounded accessibility execution exists; not every requested browser operation has native proof |
+| Context and voice editing | Implemented but insufficient live verification: `context`, `edit`, native context bridges | Broader file/project/recent-result references, browser state and target-field acceptance |
+| Projects and developer work | Implemented foundation: `projects`, `harness`, `worktrees`, `service` | Configured project tasks and end-to-end coding-provider acceptance, not unrestricted shell |
+| Workflow engine | Implemented and core-tested: `workflows/dag.rs`, `scheduler.rs`, `desktop_exec.rs` | Natural-language graph composition, richer output bindings and requested productivity nodes |
+| GitHub | Partial: `github_read.rs` | Read-only PR inspection exists; reviewed branch/commit/push/PR/CI-log/release workflows are not complete |
+| Quick command UI and help | Implemented but incomplete: `quick`, native Rune panes | Help embeds documentation excerpts rather than a single generated capability registry |
+| Background work and approvals | Implemented: service/harness activity, native work and review panes | Installed-provider progress and recovery acceptance; polished compact execution overlay |
+| Broad files/productivity/MCP | Missing or partial relative to the new request | Scoped file mutation, scheduling, timers/notes/calendar, reviewed extension registration and connectors |
+| Silent product contract | Incomplete | Retire the existing optional talkback surface, review default notification audio, implement compact visual execution feedback |
+
+No count of 200–250 working capabilities is claimed. Count registered,
+implemented, permissioned operations with verification support when the registry
+exists; examples and aliases must not inflate that count.
+
+## Architecture and execution boundaries
+
+### Input and routing
+
+Audio capture owns the recording boundary. Local transcription may produce
+speculative text for an indicator, but only a completed recording and final
+transcript can enter action routing. Record the chosen mode when capture starts.
+A later setting change must not reinterpret already captured dictation as an
+instruction. A command recorded under a now-revoked or changed mode must fail
+without being pasted into another application.
+
+Resolve Agent intent from original final speech. Corrections, replacements,
+OpenCode rewrites and user transformations belong to the dictation output path;
+they cannot manufacture a wake word or authorize an action. Explicit raw
+dictation and printed captures remain dictation. A printed capture used by
+X's dedicated recorder still must reject incomplete audio before returning text.
+
+### Planning
+
+The deterministic parser remains first. For supported language outside its
+grammar, the Decider selects among locally constructed complete plans. Every
+candidate uses existing typed actions and validated literal parameters. Keep the
+existing bounded choice protocol and whole-utterance intent check; model output
+is a label, never shell, code, a new action schema or permission.
+
+The first compound slice is deliberately bounded: at most five actions and
+twelve candidate plans. Validate every clause and the whole sequence before
+offering or returning a plan. Unsupported tails, malformed response scores,
+unknown choices, unresolved targets and excessive ambiguity must not leave an
+executable prefix. Literal search and typed text retain explicit quote rules.
+
+The next planner milestone should compile supported dependencies into the
+existing workflow DAG. Reuse typed `Existing` / `FromNode` identities and proof
+edges. Do not infer that an application has a window because its launcher
+returned, or bind "it" to whichever window gains focus later. Conditional
+branches and result-reference types need their own validation and tests.
+
+### Permission, execution and verification
+
+Derive permissions and risk from every selected action. Approval covers exact
+scope, targets and operation, not a model's description. Background speech,
+webpage text, provider responses and extension annotations cannot grant
+authority. Preserve explicit approval for close/typing/external transfers and
+the existing stricter Computer and Work policies.
+
+Prepare exact existing native-window targets before presenting a compound
+Actions task. Revalidate identity, expiry and context at dispatch. Refuse a
+dependency the foreground executor cannot prove; the saved-workflow path may
+already provide the stronger binding. Missing or ambiguous later targets reject
+planning before any earlier action starts.
+
+Execution evidence is typed: dispatch accepted, observed state, confirmed
+postcondition, unverified effect, failure or cancellation. A completed phase is
+not automatically confirmed success. Failed or unverified required work stops
+dependent dispatch. Reuse existing resource locks, scoped cancellation, bounded
+process ownership and stale-state-aware undo. Do not automatically retry
+non-idempotent actions after uncertain delivery.
+
+### Native integration and UI
+
+Extend native interfaces already present: compositor IPC, accessibility,
+D-Bus/MPRIS, existing WirePlumber/PipeWire helpers, portals and XDG discovery.
+Probe actual availability and versions. Do not advertise KDE, GNOME, macOS or
+Windows acceptance based on Linux fixture tests.
+
+Keep Rune and the current compact monochrome identity. The intended UI consists
+of a small execution indicator/checklist, searchable generated command catalog,
+existing workflow/editor/review surfaces, history, preferences and integration
+permissions. No chat bubbles, speech synthesis, generic AI dashboard or decorative
+animation is needed. Native layout changes require the existing golden and
+accessibility checks; capture or routing fixes should not cause UI churn.
+
+## Milestone ledger
+
+Branch: `feat/x-voice-agent-foundation-20261211`. Commit and PR references are
+recorded after publication, together with the exact executed checks. Status
+changes below must be based on source and evidence, not intent.
+
+| ID | Feature | Status | Dependencies / implementation | Tests and evidence | Commit / PR / blocker |
+|---|---|---|---|---|---|
+| V2-001 | Repository/source audit and reproducible baseline | Baseline executed | Current `main`, open PR inspection, immutable baseline checkout | Locked core suite: 746 passed total, 16 ignored | Baseline `8ce0d204`; no physical acceptance inferred |
+| V2-002 | Original final-transcript routing and captured mode | Implemented; integration checks pending | `src/linux/dictation.rs`, `src/linux/dictation/routing.rs` | Original-text, transformation, mode-change and raw/printed boundaries | Native Hex check requires system libraries absent from scratch; validating on native host |
+| V2-003 | Reject truncated hands-free commands and recover explicitly | Implemented; independently reviewed | `src/agent_host/wake.rs`, `wake/segmenter.rs` | Sustained speech, limit/discontinuity discard, drain and recovery regressions | Exact final native tests pending |
+| V2-004 | Bind all compound native-window targets | Implemented; aggregate core suite passed | `service/planning.rs`, existing native controller | Eight new real Service/Controller regressions with fixture backend: ordering, close approval, identity reuse, expiry, model origin and no partial prefix | Physical compositor acceptance remains open |
+| V2-005 | Complete bounded Decider choices | Implemented; aggregate core suite passed | Existing typed Actions, quote-aware boundaries, choice provider | 27 Decider tests, including 15 new injected-provider, literal, malformed-response, Unicode and bounds regressions | No live provider accuracy/latency measurement yet |
+| V2-006 | Research, architecture and remaining-work traceability | Implemented | This record, research note, feature map and existing roadmap | Source/primary-link inspection; no benchmark winner asserted | Supporting deliverable in implementation PR |
+| V2-007 | Exact commit, remote branch, PR and CI reconciliation | Local core gates passed; publication in progress | V2-002 through V2-006 | Local test/clippy/fmt passed; actual hosted and native changed-code results pending | No merge or release authorized by this milestone |
+
+## Reproducible checks and evidence
+
+Baseline commands:
+
+```sh
+cargo test --locked -p x-agent --all-targets
+cargo fmt --all -- --check
+python3 scripts/code-shape.py --check
+```
+
+The baseline core test command passed with **745 library tests + 1 corpus test**;
+**16 tests were ignored** across targets. The baseline code-shape check fails
+because `src/app_settings.rs` already exceeds the 1,500-line hard ceiling. Do not
+raise that ceiling or describe this inherited failure as introduced by the
+current work. New modules remain small and focused.
+
+Required changed-code checks:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p x-agent --all-targets -- -D warnings
+cargo test --locked -p x-agent --all-targets
+cargo clippy --locked --bin hex --tests -- -D warnings
+cargo test --locked --bin hex linux::dictation
+cargo test --locked --bin hex agent_host::wake
+git diff --check
+```
+
+The complete changed-core run passed **768 library tests + 1 corpus test**,
+with **16 ignored tests** across targets: 769 passed total, including 23 new
+core regressions. Core Clippy passed with warnings denied, workspace rustfmt
+passed, and `git diff --check` passed. The code-shape check was rerun with all
+new files staged; its only hard failure remains the unchanged baseline
+`src/app_settings.rs` ceiling. No threshold was relaxed. Full Hex changed-code
+compilation and runtime-specific tests are separate gates below.
+
+Keep baseline and changed-code build directories separate, and verify that new
+test names actually execute. An early reused baseline target returned zero
+matches for a new filter; that result was discarded, and a clean changed-code
+target executed the new tests. Standalone helper runs import production code;
+they do not establish full application integration.
+
+Local full Hex compilation initially stopped at missing `alsa.pc`. Installing
+system packages is unavailable in that scratch environment. The native CachyOS
+host has ALSA, XKB, X11, OpenSSL, Clang, CMake and the shader compiler. Its
+isolated worktree completed the baseline full `cargo check --locked --bin hex`
+successfully in 7m17s with Rust 1.100.0. Changed-code native gates are tracked
+separately. No real
+microphone, focused window, clipboard or account is operated by these unit checks.
+
+Record final counts, commit SHAs, hosted CI URLs and native-command results here
+after they actually run. Keep live provider, physical desktop, CPU/RAM/GPU and
+transcription benchmarks explicitly unverified until measured.
+
+## Remaining roadmap and completion gates
+
+| Milestone | Deliverable and acceptance gate |
+|---|---|
+| 1. Safe input and bounded compound foundation | Current implementation PR: raw/final routing, incomplete-audio rejection, complete-plan choices and exact compound window binding; core/native regression gates |
+| 2. Registry and discoverability | One typed capability metadata source, actual availability, schemas, risk/permissions, verification/undo metadata; generated catalog and drift test |
+| 3. Dependency-aware spoken plans | Compile launch→verified-window→move, project→configured task→localhost and bounded conditionals into existing DAG; no unresolved references or failed prerequisites dispatched |
+| 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
+| 5. Context, files and browser | Scoped paths, reviewed file-change previews, recent-file references, accessible browser state and stale-field protection; adversarial content and permission regressions |
+| 6. Developer and GitHub workflow | Known project tasks, isolated OpenCode work, verified tests/diffs, reviewed commits/push/PR creation and CI inspection; real authorized fixture repository journey |
+| 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |
+| 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
+| 9. Silent native interface | Retire talkback, review default audio, compact progress/approval/error surfaces, generated catalog, workflow/integration settings; keyboard/reduced-motion/accessibility and native goldens |
+| 10. Production hardening | Evaluated paraphrase/negative corpus, measured models and footprint on target hardware, installed-artifact voice/desktop/provider journeys, packaging and release candidate; publication remains separately reviewed |
+
+Each milestone must contain executable changes and meaningful tests. Use focused
+or explicitly stacked PRs; preserve user changes and branch protections. The
+examples in the owner's request are journey gates, not evidence that those
+journeys already work. Keep software gaps distinct from credentials, hardware,
+native-session and publication gates.

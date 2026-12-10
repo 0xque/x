@@ -25,6 +25,8 @@ use crate::linux::rune_hud::LinuxIndicator;
 use crate::transcription::engine::{PendingTranscript, TranscriptionEngine};
 use crate::transcription::local_transcriber::LocalTranscriber;
 
+mod routing;
+
 const UPDATE_INTERVAL: Duration = Duration::from_millis(20);
 /// How long past the tail a release waits for audio that never arrives.
 const TAIL_STALL_GRACE: Duration = Duration::from_millis(100);
@@ -38,6 +40,8 @@ struct Job {
     print: Option<PrintReply>,
     /// Dictate without processing: paste the transcript as heard.
     raw: bool,
+    /// The shortcut's meaning when capture began, before queued inference.
+    voice: crate::agent_host::VoiceMode,
 }
 
 enum OutputJob {
@@ -49,6 +53,8 @@ enum OutputJob {
 #[derive(Clone, Copy, PartialEq)]
 enum OutputKind {
     Dictation,
+    /// A final transcript consumed by X; never pasted or retained as dictation.
+    Agent,
     /// A dictation printed by `hex dictation stop --print`.
     Printed,
     PasteLast,
@@ -59,6 +65,7 @@ struct Finishing {
     ended_at: CaptureInstant,
     print: Option<PrintReply>,
     raw: bool,
+    voice: crate::agent_host::VoiceMode,
     released: Instant,
     deadline: Instant,
 }
@@ -185,39 +192,54 @@ impl DictationOutput {
         &self,
         raw_text: String,
         raw: bool,
+        captured_voice: crate::agent_host::VoiceMode,
         paster: Option<&mut LinuxPaster>,
         audio_ms: u64,
         inference_ms: u64,
         started: Instant,
         recording: Option<crate::history::Recording>,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         use crate::agent_host::{self, VoiceMode};
 
-        let voice = if paster.is_some() && crate::labs::x_agent() {
-            agent_host::voice_mode()
-        } else {
+        let captured_voice = if raw || paster.is_none() {
             VoiceMode::Dictate
-        };
-        let smart_command = voice == VoiceMode::Smart && agent_host::intercept(voice, &raw_text);
-        let context = crate::linux::context::capture();
-        let processed = if raw || smart_command {
-            crate::dictation::processor::Processed::unchanged(raw_text.trim())
         } else {
-            let modes = self
-                .modes
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone();
-            modes.process(&raw_text, &context, &self.transformations)
+            captured_voice
+        };
+        let current_voice = routing::capture_mode(
+            captured_voice == VoiceMode::Dictate,
+            crate::labs::x_agent(),
+            agent_host::voice_mode,
+        );
+        let output = routing::finalize(
+            &raw_text,
+            captured_voice,
+            current_voice,
+            agent_host::intercept,
+            |text| {
+                let context = crate::linux::context::capture();
+                let processed = if raw {
+                    crate::dictation::processor::Processed::unchanged(text.trim())
+                } else {
+                    let modes = self
+                        .modes
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone();
+                    modes.process(text, &context, &self.transformations)
+                };
+                (processed, context)
+            },
+        )
+        .map_err(|error| eyre!(error))?;
+        let Some((processed, context)) = output else {
+            return Ok(None);
         };
         if processed.text.trim().is_empty() {
             return Err(eyre!("text replacements produced empty output"));
         }
         let printed = paster.is_none();
-        if let Some(paster) = paster
-            && !smart_command
-            && (voice == VoiceMode::Smart || !agent_host::intercept(voice, &processed.text))
-        {
+        if let Some(paster) = paster {
             paster.paste(&processed.text)?;
             crate::agent_host::record_insertion(&processed.text);
         }
@@ -240,7 +262,7 @@ impl DictationOutput {
                 tracing::warn!(%error, "could not retain Linux dictation history");
             }
         }
-        Ok(processed.text)
+        Ok(Some(processed.text))
     }
 }
 
@@ -313,7 +335,7 @@ pub(crate) fn run(
             if worker_stop.load(Ordering::Acquire) {
                 break;
             }
-            let (mut job, kind) = match job {
+            let (mut job, mut kind) = match job {
                 OutputJob::Dictation(job) if job.print.is_some() => (job, OutputKind::Printed),
                 OutputJob::Dictation(job) => (job, OutputKind::Dictation),
                 OutputJob::PasteLast => {
@@ -335,7 +357,7 @@ pub(crate) fn run(
                 }
             };
             let started = Instant::now();
-            let result = (|| -> Result<String> {
+            let result = (|| -> Result<Option<String>> {
                 let transcribed = job.transcript.wait().map_err(|error| eyre!(error))?;
                 let inference_ms = started.elapsed().as_millis() as u64;
                 tracing::info!(
@@ -355,6 +377,7 @@ pub(crate) fn run(
                     return output_settings.deliver(
                         text,
                         job.raw,
+                        job.voice,
                         None,
                         job.audio_ms,
                         inference_ms,
@@ -366,6 +389,7 @@ pub(crate) fn run(
                 output_settings.deliver(
                     text,
                     job.raw,
+                    job.voice,
                     Some(paster),
                     job.audio_ms,
                     inference_ms,
@@ -373,6 +397,12 @@ pub(crate) fn run(
                     job.recording.take(),
                 )
             })()
+            .map(|text| {
+                text.unwrap_or_else(|| {
+                    kind = OutputKind::Agent;
+                    String::new()
+                })
+            })
             .map_err(|error| format!("{error:#}"));
             if let Some(print) = job.print.take() {
                 print.send(match &result {
@@ -441,6 +471,7 @@ pub(crate) fn run(
     let mut finishing: Option<Finishing> = None;
     // The recording skips processing (Dictate without processing).
     let mut recording_raw = false;
+    let mut recording_voice = crate::agent_host::VoiceMode::Dictate;
     let mut pending = 0_usize;
     // A local API client's dictation, and its transcripts as they finish.
     let mut service = ServiceDictations::default();
@@ -615,6 +646,7 @@ pub(crate) fn run(
                 ended_at,
                 print,
                 raw,
+                voice,
                 ..
             } = finishing.take().expect("a release is finishing");
             submit_capture(
@@ -626,6 +658,8 @@ pub(crate) fn run(
                 &mut pending,
                 print,
                 raw,
+                voice,
+                captured_through >= ended_at + POST_RELEASE_TAIL,
             )?;
             suppressor.restore();
             if release_while_idle && !timeline.wants_audio() {
@@ -733,6 +767,11 @@ pub(crate) fn run(
                         .is_some_and(|host| host.recording_since(&timeline).is_some()) => {}
                 HotkeyEvent::Start { raw } if !capture.is_recording() && !start_pending => {
                     recording_raw = raw;
+                    recording_voice = routing::capture_mode(
+                        raw,
+                        crate::labs::x_agent(),
+                        crate::agent_host::voice_mode,
+                    );
                     if audio_ready {
                         start_capture(&mut capture, captured_through, || {
                             feedback::play_provisional_start();
@@ -773,6 +812,7 @@ pub(crate) fn run(
                 HotkeyEvent::Finish if capture.is_recording() => {
                     finishing = Some(Finishing {
                         raw: recording_raw,
+                        voice: recording_voice,
                         ..begin_finishing(&capture, captured_through, print.take(), || {
                             suppressor.restore_then(|| feedback::play(Tone::DictationStop))
                         })
@@ -832,6 +872,14 @@ pub(crate) fn run(
             }
             pending = pending.saturating_sub(1);
             indicator.finished(result.is_ok());
+            if kind == OutputKind::Agent {
+                emit_state(
+                    &mut events,
+                    active_state(capture.is_recording(), pending),
+                    &device_label,
+                )?;
+                continue;
+            }
             match result {
                 Ok(text) => {
                     feedback::play(Tone::DictationDone);
@@ -905,8 +953,27 @@ pub(crate) fn run(
             RecoveringAudioInputEvent::Timeout => {}
             RecoveringAudioInputEvent::Interrupted => {
                 timeline.restart();
-                // A release still in its tail finishes with the audio it has.
-                if let Some(release) = &mut finishing {
+                // Dictation can keep its best-effort release tail. Commands
+                // must not execute a clip made incomplete by microphone loss.
+                if finishing.as_ref().is_some_and(|release| {
+                    routing::interrupted_command_tail(
+                        release.voice,
+                        release.raw,
+                        release.print.is_some(),
+                    )
+                }) {
+                    if let Some(release) = finishing.take()
+                        && let Some(print) = release.print
+                    {
+                        print.send(PrintedTranscript::Failed(
+                            "microphone stream interrupted; repeat the recording".into(),
+                        ));
+                    }
+                    capture.cancel();
+                    feedback::retract_start();
+                    suppressor.restore();
+                    events.dictation(DictationPhase::Cancelled, "")?;
+                } else if let Some(release) = &mut finishing {
                     release.deadline = Instant::now();
                 }
                 audio_ready = false;
@@ -1046,6 +1113,7 @@ fn begin_finishing(
         ended_at,
         print,
         raw: false,
+        voice: crate::agent_host::VoiceMode::Dictate,
         released: now,
         deadline: if transcribes {
             now + POST_RELEASE_TAIL + TAIL_STALL_GRACE
@@ -1065,7 +1133,22 @@ fn submit_capture(
     pending: &mut usize,
     print: Option<PrintReply>,
     raw: bool,
+    voice: crate::agent_host::VoiceMode,
+    tail_complete: bool,
 ) -> Result<()> {
+    if !tail_complete
+        && capture.would_transcribe(ended_at)
+        && routing::interrupted_command_tail(voice, raw, print.is_some())
+    {
+        capture.cancel();
+        feedback::retract_start();
+        let reason = "microphone release tail was incomplete; repeat the recording";
+        if let Some(print) = print {
+            print.send(PrintedTranscript::Failed(reason.into()));
+        }
+        events.dictation(DictationPhase::Failed(reason.into()), "")?;
+        return Ok(());
+    }
     let no_speech = |print: Option<PrintReply>| {
         if let Some(print) = print {
             print.send(PrintedTranscript::NoSpeech);
@@ -1093,6 +1176,7 @@ fn submit_capture(
                 recording,
                 print,
                 raw,
+                voice,
             });
             match jobs.try_send(job) {
                 Ok(()) => {
@@ -1300,6 +1384,8 @@ mod tests {
             &mut pending,
             None,
             false,
+            crate::agent_host::VoiceMode::Auto,
+            true,
         )
         .unwrap();
         assert_eq!(pending, 1);
@@ -1307,6 +1393,7 @@ mod tests {
             panic!("a dictation job");
         };
         assert_eq!(job.audio_ms, 2_000);
+        assert_eq!(job.voice, crate::agent_host::VoiceMode::Auto);
         let received = commands.try_iter().collect::<Vec<_>>();
         let fed: usize = received
             .iter()
@@ -1370,6 +1457,8 @@ mod tests {
             &mut pending,
             finishing.print,
             false,
+            crate::agent_host::VoiceMode::Dictate,
+            false,
         )
         .unwrap();
 
@@ -1403,6 +1492,8 @@ mod tests {
             &mut pending,
             None,
             false,
+            crate::agent_host::VoiceMode::Dictate,
+            true,
         )
         .unwrap();
         assert!(queued.try_recv().is_ok());
@@ -1410,6 +1501,79 @@ mod tests {
             commands.try_iter().collect::<Vec<_>>().as_slice(),
             [Command::Finish { stream: None, clip, .. }] if clip.len() == 32_000
         ));
+        drop(events);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn stalled_release_tail_cannot_submit_commands_or_print_partial_speech() {
+        for printed in [false, true] {
+            let (engine, commands) = TranscriptionEngine::for_test();
+            let (mut events, path) = event_log();
+            let (jobs, queued) = mpsc::sync_channel(2);
+            let mut capture = DictationCapture::new(16_000);
+            let released = record(&mut capture, &engine, true, 2);
+            let (print, response) = PrintReply::channel();
+            let mut pending = 0;
+            submit_capture(
+                &mut capture,
+                released,
+                &engine,
+                &jobs,
+                &mut events,
+                &mut pending,
+                printed.then_some(print),
+                printed,
+                if printed {
+                    crate::agent_host::VoiceMode::Dictate
+                } else {
+                    crate::agent_host::VoiceMode::Actions
+                },
+                false,
+            )
+            .unwrap();
+            assert_eq!(pending, 0);
+            assert!(queued.try_recv().is_err());
+            assert!(!capture.is_recording());
+            assert!(
+                !commands
+                    .try_iter()
+                    .any(|command| matches!(command, Command::Finish { .. }))
+            );
+            if printed {
+                assert!(matches!(
+                    response.try_recv().unwrap(),
+                    PrintedTranscript::Failed(_)
+                ));
+            }
+            drop(events);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn ordinary_dictation_keeps_its_best_effort_stalled_tail() {
+        let (engine, _commands) = TranscriptionEngine::for_test();
+        let (mut events, path) = event_log();
+        let (jobs, queued) = mpsc::sync_channel(2);
+        let mut capture = DictationCapture::new(16_000);
+        let released = record(&mut capture, &engine, true, 2);
+        let mut pending = 0;
+        submit_capture(
+            &mut capture,
+            released,
+            &engine,
+            &jobs,
+            &mut events,
+            &mut pending,
+            None,
+            false,
+            crate::agent_host::VoiceMode::Dictate,
+            false,
+        )
+        .unwrap();
+        assert_eq!(pending, 1);
+        assert!(queued.try_recv().is_ok());
         drop(events);
         let _ = std::fs::remove_file(path);
     }

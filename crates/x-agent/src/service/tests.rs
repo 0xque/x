@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 mod mixed_graphs;
+mod native_sequence;
 
 #[derive(Default)]
 struct FakeStt {
@@ -366,28 +367,9 @@ fn native_effect_status_never_depends_on_message_substrings() {
 
 #[test]
 fn mixed_confirmed_and_launched_steps_project_partial_without_breaking_legacy_phase() {
-    struct Mixed;
-    impl Launcher for Mixed {
-        fn launch(&self, _: &Action) -> Result<String, String> {
-            panic!("typed boundary required")
-        }
-        fn execute_prepared(
-            &self,
-            action: &Action,
-            _: Option<&crate::wm::CloseTarget>,
-            stop: &Cancellation,
-        ) -> Result<tools::ExecutionOutcome, String> {
-            stop.check()?;
-            Ok(match action {
-                Action::Window { .. } => tools::ExecutionOutcome::confirmed(
-                    "Focus matched the exact window",
-                    tools::EffectEvidence::NativeWindowReadback,
-                ),
-                _ => tools::ExecutionOutcome::launched("Browser process accepted"),
-            })
-        }
-    }
-    let service = Service::new(Arc::new(FakeStt::default()), Arc::new(Mixed), None);
+    // Use the real target-binding/readback controller, rather than a launcher
+    // that asserts native proof without supplying an exact reviewed identity.
+    let service = native_sequence::native_service();
     let task = service
         .plan_task(
             "fixture",
@@ -396,13 +378,13 @@ fn mixed_confirmed_and_launched_steps_project_partial_without_breaking_legacy_ph
                 Action::Window {
                     op: crate::wm::Op::Focus,
                     target: crate::wm::Target {
-                        app: "terminal".into(),
+                        app: "firefox".into(),
                         pick: None,
                     },
                     ws: None,
                 },
                 Action::App {
-                    target: "firefox".into(),
+                    target: "terminal".into(),
                 },
             ]),
             PlanOptions::default(),

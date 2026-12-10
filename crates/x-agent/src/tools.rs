@@ -12,7 +12,7 @@ pub const MAX_STEPS: usize = 5;
 const MAX_QUERY: usize = 300;
 
 mod outcome;
-mod sequence;
+pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
 
 /// Executable candidates per approved app alias (names looked up on PATH).

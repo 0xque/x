@@ -142,11 +142,78 @@ existing literal behavior. Parser regressions cover quoted action words,
 apostrophes, Unicode, bounds, negation and invalid later steps; they do not replace
 physical typing or focus acceptance.
 
+Compound native window actions now resolve every target before the plan is
+presented. Each mutation retains the exact reviewed window identity and expiry;
+changing focus or reusing a window ID cannot redirect an approved close. Missing,
+ambiguous or unbindable later windows reject the whole plan before its prefix
+runs. Existing named-window sequences such as `focus Firefox then move Firefox
+to workspace 3` retain the native controller's verification.
+
+The foreground Actions path does not yet bind a newly launched window as a typed
+result. A window mutation after a launch/Computer action, an implicit current or
+previous window after an earlier focus-changing operation, and compound Undo are
+refused with recovery guidance. Use an existing saved workflow with explicit
+targets or issue the next command after verifying the first result. This is a
+conservative boundary, including independent named-window operations following
+an unrelated launch; it is not general natural-language dependency resolution.
+This binding applies to native `Window` actions. Generic foreground typing still
+targets current focus; it does not acquire an exact reviewed editor/field identity.
+Browser-tab actions retain their separate immediate focus checks. Neither is
+covered by the compound native-window guarantee.
+Service/controller fixtures exercise target identity, expiry, approval and no
+partial prefix. They do not establish physical desktop compatibility.
+
 **Voice routing.** The Agent pane controls the dictation shortcut's mode: Dictate, Actions,
 Work, Auto, or Smart. Auto only routes speech beginning with Friday or X. Smart asks the
 planner whether speech is a command. A planner error is reported and consumed; it is not
 passed to the focused app as dictation. Escape cancels an active Agent task while the Agent
 pane is selected.
+
+Actions, Work and wake-prefixed Auto instructions stay commands even when unsupported
+or blocked by missing configuration. X shows the actual planning error and consumes the
+instruction; it never types that rejected command into the foreground application.
+Untriggered Auto and speech that Smart classifies as ordinary dictation retain the usual
+processing and paste path.
+
+On Linux, each shortcut capture pins its voice mode before recording. Only the final,
+original local transcript reaches Agent routing, once, before optional text replacements,
+OpenCode rewriting or transformations. Those processing stages still apply to ordinary
+dictation, but cannot manufacture a wake word or change an action's parameters. The raw
+dictation shortcut and printed captures always remain dictation. A command capture whose
+mode changed or whose Agent opt-in was disabled before delivery is discarded with a reason;
+dictation captured before a mode change remains dictation. Consumed commands are neither
+pasted nor recorded as pasted dictation, and do not replace Paste Last.
+Microphone interruption or a stalled tail deadline also discards an unfinished
+command-capable release tail. A
+printed capture fails instead of returning partial speech to the dedicated Agent recorder;
+ordinary pasted dictation keeps Hex's existing best-effort tail behavior.
+
+The opt-in hands-free listener completes an utterance only after a quiet endpoint. Its
+12-second limit discards audio and clears an armed bare wake word; it does not submit a
+truncated command. Trailing audio is drained until a fresh quiet endpoint. A microphone
+stream failure also discards, disarms and drains. The endpoint threshold stays fixed while
+speech is active so sustained speech cannot train itself into a false pause. A room that
+becomes permanently louder may remain draining until it becomes quiet or listening is
+explicitly reset. `hex agent listen status` reports this pause; the task event names the
+recovery. Reissuing `hex agent listen on` (wake mode) or `hex agent listen smart` explicitly
+discards the old audio and room calibration before listening afresh. X never recalibrates
+over a rejected sentence to accept its trailing words as a new command. This is a
+conservative bounded energy detector, not a guarantee of perfect speech endpoint recognition.
+
+Checks: `linux::dictation::routing` covers raw final-text routing, processing that produces
+command-like text, all command modes, explicit raw dictation, and setting changes while a
+recording is pending. Its unsupported-command fixtures use the real service planner and
+refuse execution while checking that processing and paste are never reached; complementary
+fixtures retain untriggered Auto and Smart dictation.
+`a_release_finishes_its_stream_with_the_complete_clip` checks the
+pinned mode on the queued capture. `agent_host::wake::segmenter` covers long speech,
+overlength rejection, trailing-audio drain, fresh-utterance recovery, noise and stream
+interruption. `incomplete_audio_disarms_a_bare_wake_word` checks wake authority after a
+discard, and the raised-room fixture checks that new speech works only after explicit
+rearm. `stalled_release_tail_cannot_submit_commands_or_print_partial_speech` checks queue
+admission on a stalled microphone; `ordinary_dictation_keeps_its_best_effort_stalled_tail`
+preserves the dictation exception. These deterministic checks do not establish microphone,
+ASR accuracy or physical desktop acceptance.
 
 On Linux, use `x agent voice smart` with your usual dictation shortcut. Try
 “open Firefox” without a wake word. Smart checks the original transcript
@@ -959,11 +1026,25 @@ the resume target. Stop cancels the owned Claude Code process.
 
 X routes looser spoken Actions through OpenRouter's free **Perplexity Decider
 V1.3** models (see "Free Perplexity Decider provider" below). They are NOT text
-generators: each selects exactly one existing, validated candidate action, or
+generators: each selects exactly one existing, validated candidate plan, or
 says the utterance was dictation/unsupported. Deterministic rules run locally
 first, without an API call. Work-mode OpenCode tasks still require whatever
 coding model OpenCode uses. A saved legacy `jev` planner setting now means
 `decider-flash`.
+
+The same choice-only request now offers complete ordered plans: at most five
+actions and twelve alternatives, locally assembled from supported clauses.
+Every clause and the combined sequence must validate. Unknown trailing clauses,
+incomplete quotes, empty steps or too many alternatives reject the entire plan;
+X never keeps just a supported prefix or silently truncates the choices.
+Response labels and every supplied probability must be valid before selection.
+
+Unquoted leading search/type payloads keep conjunctions as literal content;
+quote a complete payload to place another command after it. Polite wrappers
+cannot turn app names inside that payload into launch commands. The model still
+returns labels, not executable text or action parameters. These bounds do not
+add general conditions, result references, or permission to operate new apps.
+Tests inject the provider response; they do not measure live model accuracy.
 
 ```sh
 hex labs on x-agent
