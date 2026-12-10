@@ -152,17 +152,15 @@ fn executable(path: &Path, metadata: &fs::Metadata) -> bool {
             .iter()
             .any(|blocked| value.eq_ignore_ascii_case(blocked))
         });
-    if blocked {
-        return true;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        blocked || metadata.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        false
+        let _ = metadata;
+        blocked
     }
 }
 
