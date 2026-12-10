@@ -193,6 +193,7 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-007 | Exact commit, remote branch, PR and CI reconciliation | Commit and PR published; local core gates passed | V2-002 through V2-006 | Published tree matches tested source; hosted and native changed-code checks attached to PR #250 | Final native/hosted outcomes are reported in the PR; no merge or release |
 | V2-008 | Authoritative typed capability registry and generated discovery | Implemented on stacked branch; publication evidence recorded after gates | capabilities.rs, tools::Action policy delegation, Decider labels, service request metadata, workflow validation, Quick and CLI catalog | Registry drift/example tests plus full core/native compile gates | Stacked on PR #250; no unimplemented operation is added merely for catalog count |
 | V2-009 | Silent agent surface | Implemented on same stacked branch; publication evidence recorded after gates | Gemini talkback CLI implementation, Labs toggle and native row removed | Full Hex compile/CLI parse coverage; dictation feedback remains separate | Audio-notification default review remains part of native UI milestone |
+| V2-010 | Dependency-aware spoken desktop DAG | Implemented on stacked branch; publication evidence recorded after gates | service/spoken_graph.rs, existing graph scheduler, desktop_exec::Target::FromNode | Deterministic + Decider graph compilation, exact launch-output binding, ambiguous-launch failure propagation, no foreground fallback | First dependency slice covers launch/focus/move, numbered workspaces and ordered registered browser/system steps; project/task/files/conditions continue in later slices |
 
 ## Reproducible checks and evidence
 
@@ -276,8 +277,8 @@ field; this milestone's target binding applies only to native Window actions.
 | Milestone | Deliverable and acceptance gate |
 |---|---|
 | 1. Safe input and bounded compound foundation | Current implementation PR: raw/final routing, incomplete-audio rejection, complete-plan choices and exact compound window binding; core/native regression gates |
-| 2. Registry and discoverability | Stacked implementation underway: one typed metadata source for current executable Actions, conservative runtime availability, schemas, policy, verification/undo/cancellation/timeout metadata, CLI/Quick catalog and drift tests |
-| 3. Dependency-aware spoken plans | Compile launch→verified-window→move, project→configured task→localhost and bounded conditionals into existing DAG; no unresolved references or failed prerequisites dispatched |
+| 2. Registry and discoverability | Published as stacked PR #251: one typed metadata source for current executable Actions, conservative runtime availability, schemas, policy, verification/undo/cancellation/timeout metadata, CLI/Quick catalog and drift tests |
+| 3. Dependency-aware spoken plans | First stacked slice implemented: launch→verified exact window→focus/move, ordered browser/system steps and failure propagation through the existing DAG. Remaining gate: project→configured task→localhost, file-result references and bounded conditions |
 | 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
 | 5. Context, files and browser | Scoped paths, reviewed file-change previews, recent-file references, accessible browser state and stale-field protection; adversarial content and permission regressions |
 | 6. Developer and GitHub workflow | Known project tasks, isolated OpenCode work, verified tests/diffs, reviewed commits/push/PR creation and CI inspection; real authorized fixture repository journey |

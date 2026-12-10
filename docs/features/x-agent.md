@@ -1176,6 +1176,28 @@ Synthetic unit tests validate offered choices, selection safety and
 computer-loop behavior. A real OpenCode Console key, accessible desktop
 and human review are still required for live end-to-end proof.
 
+### Dependency-aware spoken desktop plans
+
+When a spoken Actions request contains a real result dependency, X now compiles
+that request into the existing reviewed workflow DAG instead of dispatching a
+foreground action list. For example, "open Firefox and move it to workspace
+four" creates an app-launch node and a move node with a verified dependency on
+the launch node's exact NativeWindow output.
+
+A new window is accepted only after the existing bounded window-observation
+loop identifies exactly one new native identity. That identity is stored as the
+producer node's typed output and a dependent Target::FromNode rechecks the same
+id, PID and class at execution. No fixed delay, current-focus guess or
+process-launch receipt can satisfy the dependency. If zero or multiple windows
+appear, the proof fails and the dependent node is skipped.
+
+The same graph route is used for deterministic rules and choice-only Decider
+plans. Independent compound commands stay on the foreground Actions path. The
+initial spoken-DAG compiler is deliberately bounded to registered desktop
+launch/focus/move operations, numbered workspace switching and ordered
+registered browser/system steps; unsupported dependency shapes fail closed
+rather than being approximated.
+
 ## X Quick (local action search)
 
 The Agent pane's **Quick** tab searches the existing approved app registry,

@@ -349,11 +349,9 @@ fn check_workspace(n: u8) -> Result<(), String> {
 }
 
 fn check_app(app: &str) -> Result<(), String> {
-    tools::APPS
-        .iter()
-        .any(|(name, _)| *name == app)
+    (tools::APPS.iter().any(|(name, _)| *name == app) || crate::wm::apps::installed(app).is_some())
         .then_some(())
-        .ok_or_else(|| format!("{app:?} is not an approved app"))
+        .ok_or_else(|| format!("{app:?} is not an approved app or uniquely installed application"))
 }
 
 fn check_text(label: &str, text: &str) -> Result<(), String> {

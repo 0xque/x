@@ -391,3 +391,103 @@ fn directory_open_can_supply_its_exact_window_to_a_dependent_focus() {
         host.windows_now()[0].id
     );
 }
+
+#[test]
+fn launched_window_becomes_typed_from_node_output_for_exact_dependent_move() {
+    let directory = tempfile::tempdir().unwrap();
+    let graph = Graph {
+        version: crate::workflows::dag::PROOF_VERSION,
+        id: "launch-bind-move".into(),
+        name: "Launch bind move".into(),
+        triggers: vec![],
+        roadmap: None,
+        nodes: vec![
+            Node {
+                id: "open".into(),
+                after: vec![],
+                requires: vec![],
+                requires_verified: vec![],
+                required_change: None,
+                required_commit: false,
+                inputs: vec![],
+                job: Job::Desktop {
+                    action: StepAction::OpenApp {
+                        app: "firefox".into(),
+                        workspace: None,
+                    },
+                },
+                on_failure: OnFailure::Stop,
+            },
+            Node {
+                id: "move".into(),
+                after: vec![],
+                requires: vec![],
+                requires_verified: vec!["open".into()],
+                required_change: None,
+                required_commit: false,
+                inputs: vec![],
+                job: Job::Desktop {
+                    action: StepAction::MoveWindow {
+                        app: "firefox".into(),
+                        workspace: 3,
+                        pick: None,
+                    },
+                },
+                on_failure: OnFailure::Stop,
+            },
+        ],
+    };
+    let host = Arc::new(Fake::new());
+    host.w.lock().unwrap().startup_polls = 0;
+    let cfg = Config {
+        home: directory.path().into(),
+        poll: Duration::from_millis(1),
+    };
+    let plans = prepare(&graph, host.as_ref(), &cfg).unwrap();
+    assert_eq!(plans.len(), 2);
+    assert!(matches!(plans[1].target, Target::FromNode { ref node } if node == "open"));
+
+    let run = Uuid::new_v4();
+    let grants = Arc::new(Grants::default());
+    let mut approved = Vec::new();
+    for plan in plans {
+        let receipt = grants
+            .issue(
+                Permission::QueueDesktop,
+                plan.scope(run, None).unwrap(),
+                Duration::from_secs(120),
+                1,
+                true,
+            )
+            .unwrap();
+        approved.push((plan, receipt));
+    }
+    let executor = DesktopExecutor::new(
+        run,
+        approved,
+        host.clone(),
+        cfg,
+        Arc::new(|_| Ok(Box::new(()))),
+        grants,
+        Arc::new(Journal::new(directory.path().join("journal"))),
+    )
+    .unwrap();
+
+    assert_eq!(
+        executor.execute(graph.nodes[0].clone(), Cancellation::default()),
+        Outcome::Verified
+    );
+    assert_eq!(
+        executor.execute(graph.nodes[1].clone(), Cancellation::default()),
+        Outcome::Verified
+    );
+    let windows = host.windows_now();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].class, "firefox");
+    assert_eq!(windows[0].workspace, 3);
+    assert_eq!(
+        host.log(),
+        ["Open firefox", "move firefox to 3"],
+        "the dependent move must target the exact observed launch output"
+    );
+}

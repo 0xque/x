@@ -4119,3 +4119,137 @@ fn running_computer_model_permission_is_not_cached() {
     })));
     assert!(s.screen_decision_permission(&selected, "chrome").is_err());
 }
+
+#[test]
+fn dependent_spoken_launch_and_move_uses_reviewed_graph_and_exact_launch_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = home.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+
+    let (service, _, foreground) = rig();
+    service.set_workflow_dirs(support.join("workflows"), home.clone());
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    host.w.lock().unwrap().startup_polls = 0;
+    service.set_machine(host.clone());
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+
+    let task = service
+        .plan(
+            "Friday, open Firefox and move it to workspace four",
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(
+        task.phase,
+        Phase::AwaitingApproval,
+        "dependency graphs remain reviewable even in autonomous mode"
+    );
+    assert_eq!(task.steps.len(), 2);
+    assert!(
+        task.steps[1]
+            .title
+            .contains("exact window observed by predecessor step-1")
+    );
+    assert!(
+        foreground.launched.lock().unwrap().is_empty(),
+        "dependent graph must not fall back to the foreground launcher"
+    );
+
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed);
+    let windows = host.windows_now();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].class, "firefox");
+    assert_eq!(windows[0].workspace, 4);
+    assert_eq!(host.log(), ["Open firefox", "move firefox to 4"]);
+}
+
+#[test]
+fn dependent_spoken_launch_failure_skips_exact_move_without_partial_success() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = home.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+
+    let (service, _, foreground) = rig();
+    service.set_workflow_dirs(support.join("workflows"), home.clone());
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    {
+        let mut world = host.w.lock().unwrap();
+        world.startup_polls = 0;
+        world.windows_per_launch = 2;
+    }
+    service.set_machine(host.clone());
+
+    let task = service
+        .plan(
+            "open firefox then move firefox to workspace 3",
+            Mode::Actions,
+        )
+        .unwrap();
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert_eq!(
+        host.windows_now().len(),
+        2,
+        "the ambiguous launch is observed"
+    );
+    assert!(
+        host.log()
+            .iter()
+            .all(|entry| !entry.starts_with("move firefox")),
+        "a failed window proof must never dispatch its dependent move"
+    );
+    assert!(foreground.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn decider_selected_dependency_uses_the_same_reviewed_graph_boundary() {
+    use crate::wm::{Op, Target, Ws};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = home.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+
+    let (service, _, foreground) = rig();
+    service.set_workflow_dirs(support.join("workflows"), home);
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    host.w.lock().unwrap().startup_polls = 0;
+    service.set_machine(host.clone());
+    service.set_planner(Some(Arc::new(FakePlanner(Ok(tools::Reply::Steps(vec![
+        Action::App {
+            target: "firefox".into(),
+        },
+        Action::Window {
+            op: Op::Move,
+            target: Target::default(),
+            ws: Some(Ws::N(3)),
+        },
+    ]))))));
+
+    let task = service
+        .plan(
+            "please put a fresh browser over on the third workspace",
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    assert_eq!(task.steps.len(), 2);
+    assert!(service.lock().model_stop.is_none());
+    assert!(
+        task.steps[1]
+            .title
+            .contains("exact window observed by predecessor step-1")
+    );
+    assert!(foreground.launched.lock().unwrap().is_empty());
+
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed);
+    assert_eq!(host.windows_now()[0].workspace, 3);
+    assert_eq!(host.log(), ["Open firefox", "move firefox to 3"]);
+}

@@ -515,6 +515,10 @@ impl Executor for DesktopExecutor {
                     context.windows.insert(node.id.clone(), win);
                 }
                 if let Some(win) = result.opened {
+                    // A newly observed launch is also the node's typed NativeWindow
+                    // output. Dependent FromNode targets must bind this exact identity,
+                    // never whichever window later happens to be focused.
+                    context.windows.insert(node.id.clone(), win.clone());
                     context.opened.insert(node.id, win);
                 }
             }

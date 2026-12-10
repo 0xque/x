@@ -49,6 +49,7 @@ mod request;
 pub mod roadmap;
 mod session_context;
 mod session_targets;
+mod spoken_graph;
 mod test_worktree;
 mod window_dialogue;
 mod work;
