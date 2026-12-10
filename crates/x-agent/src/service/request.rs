@@ -14,6 +14,7 @@ pub struct RequestMetadata {
     pub idempotency_key: ActionId,
     pub origin: Origin,
     pub input_source: InputSource,
+    pub capability: &'static str,
     pub risk: Risk,
     pub requirements: &'static [Requirement],
 }
@@ -39,6 +40,7 @@ impl ActionRequest {
             idempotency_key,
             origin,
             input_source,
+            capability: action.capability().id,
             risk: action.risk(),
             requirements: action.requirements(),
         };

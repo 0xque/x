@@ -1,7 +1,7 @@
 //! Deterministic, local search over X's already supported desktop actions and workflows.
 //! This is a discovery layer, not a second executor or an LLM-powered planner.
 
-use crate::tools;
+use crate::{capabilities, tools};
 
 pub mod clipboard_history;
 pub mod clipboard_watch;
@@ -158,6 +158,9 @@ fn web_search(query: &str) -> Option<Hit> {
         "color ",
         "help ",
         "docs ",
+        "command ",
+        "capability ",
+        "catalog ",
         "stats ",
         "dictation stats",
         "history stats",
@@ -225,6 +228,24 @@ fn web_search(query: &str) -> Option<Hit> {
 fn local_results(query: &str) -> Vec<Hit> {
     let trimmed = query.trim();
     let mut results = Vec::new();
+    let capability_query = trimmed
+        .strip_prefix("command ")
+        .or_else(|| trimmed.strip_prefix("capability "))
+        .or_else(|| trimmed.strip_prefix("catalog "));
+    if let Some(query) = capability_query {
+        for capability in capabilities::search(query).into_iter().take(MAX_RESULTS) {
+            let availability = capability.availability();
+            results.push(Hit {
+                title: format!("Command: {}", capability.title),
+                detail: format!(
+                    "{} · {:?} · {:?}",
+                    capability.id, availability.state, capability.risk
+                ),
+                target: Target::HelpText(capability.detail()),
+            });
+        }
+        return results;
+    }
     for section in help::search(trimmed) {
         results.push(Hit {
             title: format!("Help: {}", section.title),
@@ -578,5 +599,26 @@ mod tests {
         for n in 1..=10 {
             assert!(tools::plan_rules(&Target::Workspace(n).phrase().unwrap()).is_some());
         }
+    }
+    #[test]
+    fn command_catalog_is_generated_from_executable_registry() {
+        let hits = search("command browser tab", std::iter::empty());
+        assert_eq!(hits.len(), 3);
+        let text = hits
+            .iter()
+            .map(|hit| match &hit.target {
+                Target::HelpText(text) => text.as_str(),
+                other => panic!("catalog returned executable target: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for id in ["browser.tab.new", "browser.tab.close", "browser.tab.reopen"] {
+            assert!(text.contains(id), "{id}");
+            assert!(crate::capabilities::by_id(id).is_some());
+        }
+        assert!(
+            hits.iter()
+                .all(|hit| !matches!(hit.target, Target::WebSearch { .. }))
+        );
     }
 }

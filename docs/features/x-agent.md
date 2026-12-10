@@ -58,29 +58,31 @@ idle → listening → transcribing → planning → [approval if required] → 
      → completed | failed | cancelled
 ```
 
-## Experimental Gemini Live talkback
+## Silent agent output
 
-On Linux, enable **Gemini talkback** in Labs and run `hex agent talkback`
-from a visible terminal that reports key press and release. Supply your
-project's key via `X_GEMINI_LIVE_API_KEY`. Talkback asks for consent for each
-terminal session. Hold Space to record locally and release to send only that
-clip to Google. Space interrupts the current reply. Escape or leaving the
-terminal cancels local recording and playback. Q exits.
+X's agent surface is deliberately silent. There is no talkback command, speech
+synthesis, or spoken model-response path. Agent state and approvals remain in
+the native Rune interface and CLI text output. Audio feedback belongs to Hex's
+separate dictation feedback settings; the OS-agent contract does not depend on
+it.
 
-Google may use unpaid inputs and responses to improve its products, and
-human reviewers may process them. Keep talkback free of sensitive,
-confidential, or personal information. Project quotas apply to unpaid usage.
-[Gemini terms](https://aistudio.google.com/docs/terms#unpaid-services) ·
-[Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+## Generated capability catalog
 
-The default model is `gemini-3.8-live`. `--model` selects another Gemini Live
-model. A recording is capped at ten seconds and opens one short connection
-on release. Connection expiry, GoAway, quota and network errors return to
-quiet mode. A later key press can start a new turn. The command handles
-microphone audio and spoken responses only. Dictation and desktop actions
-use their existing paths when talkback is off or unavailable.
-[Gemini Live model](https://aistudio.google.com/docs/models/gemini-3.8-live) ·
-[Live session limits](https://aistudio.google.com/docs/live-api/session-management)
+The executable Action enum is paired exhaustively with
+x_agent::capabilities. Risk and permission policy are read from the same
+descriptor that supplies stable IDs, typed inputs and outputs, platform
+contracts, verification, cancellation, timeout and undo metadata.
+
+hex agent capabilities [QUERY] prints that registry locally. Add --json for
+machine-readable metadata. X Quick searches the same registry with command
+<query>, capability <query>, or catalog <query> and opens the descriptor as
+read-only help. Availability is conservative: platform compilation alone is not
+reported as runtime support. Window/system probes use the existing native
+reports; target-specific permissions and launch targets remain runtime checks.
+
+Saved workflows also resolve their typed step implementations back to these
+registered capability IDs during validation. A workflow cannot create a second
+unregistered executable action family.
 
 ## Using it
 

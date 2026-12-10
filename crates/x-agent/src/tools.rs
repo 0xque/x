@@ -218,82 +218,15 @@ pub enum Requirement {
 }
 
 impl Action {
+    /// Risk comes from the executable capability descriptor. This keeps
+    /// autonomous policy and the user-facing catalog on one source of truth.
     pub fn risk(&self) -> Risk {
-        use crate::wm::Op;
-        match self {
-            Self::Window { op: Op::Close, .. } => Risk::Destructive,
-            Self::System {
-                op: crate::sys::Op::Next | crate::sys::Op::Previous,
-            } => Risk::Consequential,
-            Self::BrowserTab {
-                op: crate::browser_tab::Op::Close,
-            } => Risk::Consequential,
-            Self::Window {
-                op: Op::List | Op::Keys,
-                ..
-            } => Risk::Safe,
-            Self::Window {
-                op:
-                    Op::Focus
-                    | Op::Back
-                    | Op::Move
-                    | Op::Workspace
-                    | Op::Maximize
-                    | Op::Minimize
-                    | Op::Undo,
-                ..
-            }
-            | Self::App { .. }
-            | Self::Copy { .. }
-            | Self::Terminal { .. }
-            | Self::Folder { .. }
-            | Self::BrowserTab { .. }
-            | Self::System { .. } => Risk::Reversible,
-            Self::Screenshot { .. }
-            | Self::Url { .. }
-            | Self::Search { .. }
-            | Self::Opencode
-            | Self::Type { .. }
-            | Self::Session { .. }
-            | Self::Computer { .. } => Risk::Consequential,
-        }
+        self.capability().risk
     }
 
+    /// Permissions come from the same descriptor the catalog and planner expose.
     pub fn requirements(&self) -> &'static [Requirement] {
-        use crate::wm::{Cap, Op};
-        use Requirement::*;
-        match self {
-            Self::Window { op, .. } => match op {
-                Op::Focus | Op::Back => &[Window(Cap::List), Window(Cap::Focus)],
-                Op::Move => &[Window(Cap::List), Window(Cap::MoveToWorkspace)],
-                Op::Workspace => &[Window(Cap::List), Window(Cap::SwitchWorkspace)],
-                Op::Maximize => &[Window(Cap::List), Window(Cap::Maximize)],
-                Op::Minimize => &[Window(Cap::List), Window(Cap::Minimize)],
-                Op::Close => &[Window(Cap::List), Window(Cap::Close)],
-                Op::List | Op::Undo => &[Window(Cap::List)],
-                Op::Keys => &[Window(Cap::List), KeyboardShortcuts],
-            },
-            Self::App { .. }
-            | Self::Url { .. }
-            | Self::Search { .. }
-            | Self::Folder { .. }
-            | Self::Terminal { .. } => &[Launch],
-            Self::Opencode => &[Launch, CodingSession],
-            Self::Session { .. } => &[CodingSession],
-            Self::Computer { .. } => &[Launch, Accessibility],
-            Self::Screenshot { .. } => &[ScreenCapture],
-            Self::Copy { .. } => &[ClipboardWrite],
-            Self::Type { .. } => &[KeyboardInput],
-            Self::BrowserTab { .. } => &[Window(Cap::List), KeyboardInput],
-            Self::System { op } => match op {
-                crate::sys::Op::SetVolume(_) | crate::sys::Op::SetMute(_) => &[SystemAudio],
-                crate::sys::Op::SetBrightness(_) => &[SystemBrightness],
-                crate::sys::Op::Play
-                | crate::sys::Op::Pause
-                | crate::sys::Op::Next
-                | crate::sys::Op::Previous => &[SystemMedia],
-            },
-        }
+        self.capability().permissions
     }
 
     pub fn describe(&self) -> String {
