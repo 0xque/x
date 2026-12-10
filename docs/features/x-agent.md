@@ -1038,6 +1038,10 @@ Every clause and the combined sequence must validate. Unknown trailing clauses,
 incomplete quotes, empty steps or too many alternatives reject the entire plan;
 X never keeps just a supported prefix or silently truncates the choices.
 Response labels and every supplied probability must be valid before selection.
+An immediately adjacent browser launch and search without an explicit browser
+share the deterministic parser's destination binding: `please open Chrome then
+search YouTube for cats` searches in Chrome. An explicit browser override or
+intervening action remains unchanged; this does not bind a particular window.
 
 Unquoted leading search/type payloads keep conjunctions as literal content;
 quote a complete payload to place another command after it. Polite wrappers

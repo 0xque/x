@@ -139,7 +139,7 @@ pub(super) fn compose(choices: &[Vec<Vec<Action>>]) -> Result<Vec<Vec<Action>>, 
         for prefix in &plans {
             for suffix in clause {
                 let mut actions = prefix.clone();
-                actions.extend(suffix.iter().cloned());
+                tools::append_steps(&mut actions, suffix.clone());
                 next.push(validated(actions)?);
             }
         }

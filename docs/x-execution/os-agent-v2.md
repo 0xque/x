@@ -160,8 +160,8 @@ accessibility checks; capture or routing fixes should not cause UI churn.
 
 ## Milestone ledger
 
-Branch: `feat/x-voice-agent-foundation-20261211`. The implementation in this
-milestone is committed as
+Branch: `feat/x-voice-agent-foundation-20261211`. The initial foundation in this
+milestone was committed as
 [`7b3f7018283a18fb5bd51bf410784a6b9a8968d6`](https://github.com/0xque/x/commit/7b3f7018283a18fb5bd51bf410784a6b9a8968d6)
 and published for review in [PR #250](https://github.com/0xque/x/pull/250).
 These references apply to V2-002 through V2-006. The published Git tree was
@@ -172,7 +172,16 @@ This ledger records completed local checks and links ongoing native/hosted
 validation to the exact implementation revision. The PR's verification section
 and [checks](https://github.com/0xque/x/pull/250/checks) carry final run outcomes;
 a running check is not a pass. Documentation-only follow-up commits do not
-change the implementation revision identified above.
+change the implementation revision identified above. Subsequent source fixes
+are separately committed on the same PR and verified at their exact revision.
+
+The browser-destination follow-up reproduces and fixes a new compound-planner
+regression: `please open Chrome then search YouTube for cats` must search in
+Chrome. Both planners now reuse the existing adjacent-browser/search folding
+helper. Explicit browser overrides, intervening actions and non-browser apps
+remain unchanged. This preserves a browser destination, not a native window
+identity. The added regression failed with the wrong selected plan before the
+fix and passed afterward; its aggregate results are recorded below.
 
 | ID | Feature | Status | Dependencies / implementation | Tests and evidence | Commit / PR / blocker |
 |---|---|---|---|---|---|
@@ -180,7 +189,7 @@ change the implementation revision identified above.
 | V2-002 | Original final-transcript routing and captured mode | Implemented; integration checks pending | `src/linux/dictation.rs`, `src/linux/dictation/routing.rs` | Original-text, transformation, mode-change and raw/printed boundaries | Native Hex check requires system libraries absent from scratch; validating on native host |
 | V2-003 | Reject truncated hands-free commands and recover explicitly | Implemented; independently reviewed | `src/agent_host/wake.rs`, `wake/segmenter.rs` | Sustained speech, limit/discontinuity discard, drain and recovery regressions | Exact final native tests pending |
 | V2-004 | Bind all compound native-window targets | Implemented; aggregate core suite passed | `service/planning.rs`, existing native controller | Eight new real Service/Controller regressions with fixture backend: ordering, close approval, identity reuse, expiry, model origin and no partial prefix | Physical compositor acceptance remains open |
-| V2-005 | Complete bounded Decider choices | Implemented; aggregate core suite passed | Existing typed Actions, quote-aware boundaries, choice provider | 27 Decider tests, including 15 new injected-provider, literal, malformed-response, Unicode and bounds regressions | No live provider accuracy/latency measurement yet |
+| V2-005 | Complete bounded Decider choices | Implemented; aggregate core suite passed | Existing typed Actions, quote-aware boundaries, choice provider | 28 Decider tests, including 16 new injected-provider, browser destination, literal, malformed-response, Unicode and bounds regressions | No live provider accuracy/latency measurement yet |
 | V2-006 | Research, architecture and remaining-work traceability | Implemented | This record, research note, feature map and existing roadmap | Source/primary-link inspection; no benchmark winner asserted | Supporting deliverable in implementation PR |
 | V2-007 | Exact commit, remote branch, PR and CI reconciliation | Commit and PR published; local core gates passed | V2-002 through V2-006 | Published tree matches tested source; hosted and native changed-code checks attached to PR #250 | Final native/hosted outcomes are reported in the PR; no merge or release |
 
@@ -212,9 +221,11 @@ cargo test --locked --bin hex agent_host::wake
 git diff --check
 ```
 
-The complete changed-core run passed **768 library tests + 1 corpus test**,
-with **16 ignored tests** across targets: 769 passed total, including 23 new
-core regressions. Core Clippy passed with warnings denied, workspace rustfmt
+After the browser-destination fix, the complete changed-core run passed
+**769 library tests + 1 corpus test**, with **16 ignored tests** across targets:
+770 passed total, including 24 new core regressions. The initial foundation
+commit had 768 library tests + 1 corpus test passing. Core Clippy passed with
+warnings denied, workspace rustfmt
 passed, and `git diff --check` passed. The code-shape check was rerun with all
 new files staged; its only hard failure remains the unchanged baseline
 `src/app_settings.rs` ceiling. No threshold was relaxed. Full Hex changed-code
@@ -241,7 +252,10 @@ tree used for the core gates above. The same implementation commit was fetched
 and checked out detached in the isolated native worktree after a clean-state
 check. Native validation uses two build jobs, debug information disabled and
 lower scheduling priority. Runtime tests use a separate application-support
-directory rather than installed user settings.
+directory rather than installed user settings. Full native Hex Clippy,
+including test code and warnings denied, passed at the initial implementation
+commit in 37.78s. Later source revisions require their own incremental native
+gates; those outcomes are reported with the exact commit in the PR.
 
 The existing repository workflows started automatically for the non-draft PR:
 Compile (Linux, macOS, Windows) and the macOS arm64 preview. Linux's existing

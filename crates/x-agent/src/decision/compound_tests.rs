@@ -113,6 +113,58 @@ fn compound_choice_selects_a_complete_ordered_plan() {
 }
 
 #[test]
+fn polite_compound_search_inherits_only_an_adjacent_unset_browser() {
+    let text = "please open Chrome then search YouTube for cats";
+    let plans::Proposals::Choices(choices) = plans::build_with(text, &no_rules, &offers).unwrap()
+    else {
+        panic!("expected complete candidate plans");
+    };
+    let search = |browser: &str| Action::Search {
+        target: "youtube".into(),
+        query: "cats".into(),
+        browser: browser.into(),
+    };
+    let expected = vec![search("chrome")];
+    assert_eq!(
+        select(&answer("a0", 0.99, 0.99), &choices, false).unwrap(),
+        Reply::Steps(expected.clone())
+    );
+    assert_eq!(choices, vec![expected]);
+    let body = request(text, &choices);
+    assert!(
+        body["questions"]["route"]["criteria"]["a0"]
+            .as_str()
+            .unwrap()
+            .contains(&search("chrome").describe())
+    );
+
+    // An explicit destination wins. An intervening step or a non-browser
+    // launch is not a browser handoff and must remain in the selected plan.
+    for (prefix, browser) in [
+        (vec![app("chrome")], "brave"),
+        (
+            vec![
+                app("chrome"),
+                Action::System {
+                    op: crate::sys::Op::SetMute(true),
+                },
+            ],
+            "",
+        ),
+        (vec![app("terminal")], ""),
+    ] {
+        let mut expected = prefix.clone();
+        expected.push(search(browser));
+        let choices = plans::compose(&[vec![prefix], vec![vec![search(browser)]]]).unwrap();
+        assert_eq!(
+            select(&answer("a0", 0.99, 0.99), &choices, false).unwrap(),
+            Reply::Steps(expected.clone())
+        );
+        assert_eq!(choices, vec![expected]);
+    }
+}
+
+#[test]
 fn flash_and_full_keep_the_same_choice_only_contract() {
     let bodies = RefCell::new(Vec::new());
     for model in [crate::decider::Model::Flash, crate::decider::Model::Full] {
