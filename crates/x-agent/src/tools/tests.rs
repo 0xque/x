@@ -622,3 +622,55 @@ fn model_cannot_supply_action_authority_or_native_window_handles() {
         assert!(parse_plan_json(&proposal).is_err(), "{proposal}");
     }
 }
+
+#[test]
+fn recent_pdf_voice_rules_are_exact_local_only_and_remote_plans_cannot_construct_them() {
+    assert_eq!(
+        plan_rules("find the pdf i downloaded yesterday"),
+        Some(vec![Action::FindRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        }])
+    );
+    assert_eq!(
+        plan_rules("open the pdf i downloaded yesterday"),
+        Some(vec![Action::OpenRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        }])
+    );
+    assert_eq!(
+        plan_rules("find the pdf i downloaded yesterday and open it"),
+        Some(vec![Action::OpenRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        }])
+    );
+
+    for unrelated in [
+        "i downloaded a pdf yesterday",
+        "open some pdf",
+        "open my downloads",
+        "find yesterday's passwords",
+        "find the zip i downloaded yesterday",
+    ] {
+        let actions = plan_rules(unrelated).unwrap_or_default();
+        assert!(
+            actions.iter().all(|action| !matches!(
+                action,
+                Action::FindRecentFile { .. } | Action::OpenRecentFile { .. }
+            )),
+            "{unrelated}"
+        );
+    }
+
+    for attempted in [
+        r#"{"steps":[{"kind":"findrecentfile","extension":"pdf","period":"yesterday"}]}"#,
+        r#"{"steps":[{"kind":"openrecentfile","extension":"pdf","period":"yesterday"}]}"#,
+    ] {
+        assert!(
+            parse_reply(attempted).is_err(),
+            "remote planner JSON must not gain filesystem authority"
+        );
+    }
+}

@@ -8,6 +8,7 @@ description = "X: voice-driven safe Actions and supervised OpenCode Work runs fo
 [dependencies]
 libc = "0.2.189"
 dirs = "7.0.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"

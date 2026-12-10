@@ -187,6 +187,20 @@ pub trait Host: Send + Sync {
         stop.check()?;
         self.type_text(window, text)
     }
+    fn find_recent_file(
+        &self,
+        query: &crate::recent_files::Query,
+        home: &Path,
+    ) -> Result<crate::recent_files::FileKey, String> {
+        crate::recent_files::find_one(query, home)
+    }
+    fn open_recent_file(
+        &self,
+        file: &crate::recent_files::FileKey,
+        home: &Path,
+    ) -> Result<String, String> {
+        crate::recent_files::open_exact(file, home, crate::recent_files::Root::Downloads)
+    }
     fn opencode_ready(&self) -> Result<(), String>;
     fn opencode(&self, goal: &str, dir: &Path) -> Result<String, String>;
     /// Whether this step may run. The person approved the workflow as a whole; this is the
@@ -205,6 +219,8 @@ pub(super) struct StepResult {
     pub opened: Option<WinInfo>,
     /// Also records reused windows without granting close-new-window authority.
     pub window: Option<WinInfo>,
+    /// Exact local file metadata produced by a bounded file-discovery step.
+    pub file: Option<crate::recent_files::FileKey>,
     /// A successful dispatch with unknown effect, distinct from failed readback.
     pub launched: bool,
     pub execution: Option<crate::tools::ExecutionOutcome>,
@@ -226,6 +242,11 @@ impl StepResult {
         self
     }
 
+    pub fn with_file(mut self, file: crate::recent_files::FileKey) -> Self {
+        self.file = Some(file);
+        self
+    }
+
     pub fn done(detail: impl Into<String>, reversals: Vec<Reversal>) -> Self {
         Self {
             status: StepStatus::Done,
@@ -233,6 +254,7 @@ impl StepResult {
             reversals,
             opened: None,
             window: None,
+            file: None,
             launched: false,
             execution: None,
         }
@@ -244,6 +266,7 @@ impl StepResult {
             reversals,
             opened: None,
             window: None,
+            file: None,
             launched: false,
             execution: None,
         }
@@ -261,6 +284,7 @@ impl StepResult {
             reversals: vec![],
             opened: None,
             window: None,
+            file: None,
             launched: false,
             execution: None,
         }
@@ -272,6 +296,7 @@ impl StepResult {
             reversals: vec![],
             opened: None,
             window: None,
+            file: None,
             launched: false,
             execution: None,
         }

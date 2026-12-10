@@ -209,6 +209,19 @@ impl Host for Fake {
         state.wins.remove(pos);
         Ok(())
     }
+    fn open_recent_file(
+        &self,
+        file: &crate::recent_files::FileKey,
+        home: &Path,
+    ) -> Result<String, String> {
+        file.current(home, crate::recent_files::Root::Downloads)?;
+        self.w
+            .lock()
+            .unwrap()
+            .log
+            .push(format!("open file {}", file.display_name()));
+        Ok("opened exact file".into())
+    }
     fn opencode_ready(&self) -> Result<(), String> {
         Ok(())
     }

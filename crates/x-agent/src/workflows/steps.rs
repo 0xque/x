@@ -155,7 +155,7 @@ pub(super) fn run_step(
     opened: &HashMap<String, WinInfo>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
-    run_step_bound(step, host, cfg, opened, None, on_wait)
+    run_step_bound(step, host, cfg, opened, None, None, on_wait)
 }
 
 /// The graph adapter supplies an independently revalidated exact target.
@@ -166,9 +166,10 @@ pub(super) fn run_step_bound(
     cfg: &Config,
     opened: &HashMap<String, WinInfo>,
     target: Option<&WinInfo>,
+    file: Option<&crate::recent_files::FileKey>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
-    let result = run_action(step, host, cfg, opened, target, on_wait);
+    let result = run_action(step, host, cfg, opened, target, file, on_wait);
     on_wait(false);
     result
 }
@@ -179,6 +180,7 @@ fn run_action(
     cfg: &Config,
     opened: &HashMap<String, WinInfo>,
     target: Option<&WinInfo>,
+    file: Option<&crate::recent_files::FileKey>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
     match &step.action {
@@ -372,6 +374,34 @@ fn run_action(
                 Err(error) => StepResult::failed(error),
             }
         }
+        StepAction::FindRecentFile { extension, period } => {
+            let query = crate::recent_files::Query {
+                root: crate::recent_files::Root::Downloads,
+                extension: extension.clone(),
+                period: if period == "yesterday" {
+                    crate::recent_files::Period::Yesterday
+                } else {
+                    return StepResult::failed("Unsupported recent-file time period");
+                },
+            };
+            match host.find_recent_file(&query, &cfg.home) {
+                Ok(file) => StepResult::done(
+                    format!("Found exact local file {}", file.display_name()),
+                    vec![],
+                )
+                .with_file(file),
+                Err(error) => StepResult::failed(error),
+            }
+        }
+        StepAction::OpenFoundFile { .. } => {
+            let Some(file) = file else {
+                return StepResult::failed("The required predecessor did not prove a file");
+            };
+            match host.open_recent_file(file, &cfg.home) {
+                Ok(message) => StepResult::launched(message),
+                Err(error) => StepResult::failed(error),
+            }
+        }
         StepAction::RunAction { phrase } => run_phrase(phrase, host),
         StepAction::OpencodeTask { goal, directory } => {
             let dir = match paths::existing(directory, &cfg.home) {
@@ -533,6 +563,17 @@ pub fn preflight(wf: &Workflow, host: &dyn Host, cfg: &Config) -> Vec<String> {
                 need(cap(Cap::Close, "close windows"));
             }
             StepAction::TypeText { .. } => need(host.text_editor_ready()),
+            StepAction::FindRecentFile { extension, period } => {
+                need(
+                    Action::FindRecentFile {
+                        extension: extension.clone(),
+                        period: period.clone(),
+                    }
+                    .validate()
+                    .map(drop),
+                );
+            }
+            StepAction::OpenFoundFile { .. } => {}
             StepAction::RunAction { phrase } => match tools::plan_rules(phrase) {
                 None => need(Err("X does not understand that phrase".into())),
                 Some(actions) => {

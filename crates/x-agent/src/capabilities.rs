@@ -30,6 +30,8 @@ pub enum ParameterKind {
     WindowTarget,
     Workspace,
     ScopedDirectory,
+    FileExtension,
+    TimePeriod,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -47,6 +49,7 @@ pub enum OutputKind {
     SystemState,
     ClipboardReceipt,
     OwnedPath,
+    LocalFile,
     Observation,
     WorkResult,
 }
@@ -290,6 +293,25 @@ impl Capability {
                 }
                 Requirement::SystemMedia => {
                     system_availability(&system_caps, SystemCapability::Media, "media")
+                }
+                Requirement::ScopedFiles => {
+                    let available = dirs::home_dir().is_some_and(|home| {
+                        std::fs::symlink_metadata(home.join("Downloads")).is_ok_and(|metadata| {
+                            metadata.is_dir() && !metadata.file_type().is_symlink()
+                        })
+                    });
+                    Availability {
+                        state: if available {
+                            AvailabilityState::Available
+                        } else {
+                            AvailabilityState::Unavailable
+                        },
+                        reason: if available {
+                            "ordinary local Downloads folder detected".into()
+                        } else {
+                            "ordinary local Downloads folder is unavailable".into()
+                        },
+                    }
                 }
                 Requirement::CodingSession => Availability {
                     state: AvailabilityState::NeedsRuntime,
@@ -915,6 +937,42 @@ registry! {
         timeout_secs: 15,
         undo: Undo::None,
         preconditions: "Workflow path scope and a supported file manager are required.",
+    };
+    FIND_RECENT_FILE: Action::FindRecentFile { .. } => Capability {
+        id: "files.find_recent",
+        category: "Files",
+        title: "Find recent PDF",
+        description: "Find exactly one ordinary PDF in Downloads by local modification date.",
+        example: "find the pdf i downloaded yesterday",
+        parameters: &[Parameter { name: "extension", kind: ParameterKind::FileExtension, description: "PDF only in the current bounded voice slice" }, Parameter { name: "period", kind: ParameterKind::TimePeriod, description: "yesterday in the machine's local timezone" }],
+        outputs: &[Output { name: "file", kind: OutputKind::LocalFile, description: "Exact regular-file identity; contents are not read" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::ScopedFiles],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::Observation,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Downloads must be an ordinary local folder; exactly one non-symlink, non-executable PDF must match.",
+    };
+    OPEN_RECENT_FILE: Action::OpenRecentFile { .. } => Capability {
+        id: "files.open_recent",
+        category: "Files",
+        title: "Open recent PDF",
+        description: "Find exactly one recent Downloads PDF, bind its exact file identity, and send only that verified file to the system opener.",
+        example: "open the pdf i downloaded yesterday",
+        parameters: &[Parameter { name: "extension", kind: ParameterKind::FileExtension, description: "PDF only in the current bounded voice slice" }, Parameter { name: "period", kind: ParameterKind::TimePeriod, description: "yesterday in the machine's local timezone" }],
+        outputs: &[Output { name: "file", kind: OutputKind::LocalFile, description: "Exact verified file passed to the local system opener" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::ScopedFiles, Requirement::Launch],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 8,
+        undo: Undo::None,
+        preconditions: "The discovery predecessor must prove one unchanged ordinary file; executable files and ambiguous matches are refused.",
     };
     COMPUTER: Action::Computer { .. } => Capability {
         id: "computer.operate",

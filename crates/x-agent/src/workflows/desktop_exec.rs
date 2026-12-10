@@ -70,6 +70,13 @@ enum Target {
     Absent { app: String },
     Existing { window: WindowKey },
     FromNode { node: String },
+    FileFromNode { node: String },
+}
+
+#[derive(Default)]
+pub(crate) struct Resolution {
+    window: Option<WinInfo>,
+    file: Option<crate::recent_files::FileKey>,
 }
 
 #[derive(Clone)]
@@ -99,6 +106,9 @@ impl Prepared {
                 window.id, window.pid, window.class
             ),
             Target::FromNode { node } => format!(" · exact window observed by predecessor {node}"),
+            Target::FileFromNode { node } => {
+                format!(" · exact local file metadata proved by predecessor {node}")
+            }
         };
         format!(
             "{} · {}{target} · 15-second window wait limit",
@@ -107,14 +117,19 @@ impl Prepared {
         )
     }
 
-    pub(crate) fn scope(&self, run: Uuid, resolved: Option<&WinInfo>) -> Result<Scope, String> {
-        let target = resolved.map(WindowKey::new).transpose()?;
+    pub(crate) fn scope(&self, run: Uuid, resolved: Option<&Resolution>) -> Result<Scope, String> {
+        let target = resolved
+            .and_then(|resolved| resolved.window.as_ref())
+            .map(WindowKey::new)
+            .transpose()?;
+        let file = resolved.and_then(|resolved| resolved.file.as_ref());
         let intent = serde_json::to_string(&serde_json::json!({
             "node": self.node,
             "binding": self.target,
             "directory": self.directory,
             "actions": self.actions,
             "resolved_window": target,
+            "resolved_file": file,
         }))
         .map_err(|_| "Cannot represent the reviewed desktop operation")?;
         Ok(Scope::Desktop {
@@ -129,7 +144,7 @@ impl Prepared {
         host: &dyn Host,
         context: &Context,
         cfg: &Config,
-    ) -> Result<Option<WinInfo>, String> {
+    ) -> Result<Resolution, String> {
         let Job::Desktop { action } = &self.node.job else {
             return Err("Not a desktop node".into());
         };
@@ -145,10 +160,10 @@ impl Prepared {
             return Err("The reviewed desktop directory changed".into());
         }
         match &self.target {
-            Target::None => Ok(None),
+            Target::None => Ok(Resolution::default()),
             Target::Absent { app } => {
                 if steps::windows_of(host, app)?.is_empty() {
-                    Ok(None)
+                    Ok(Resolution::default())
                 } else {
                     Err(
                         "An app window appeared after review; choose the current target again"
@@ -156,13 +171,30 @@ impl Prepared {
                     )
                 }
             }
-            Target::Existing { window } => window.current(host).map(Some),
+            Target::Existing { window } => Ok(Resolution {
+                window: Some(window.current(host)?),
+                file: None,
+            }),
             Target::FromNode { node } => {
                 let win = context
                     .windows
                     .get(node)
                     .ok_or("The required predecessor did not prove a window")?;
-                WindowKey::new(win)?.current(host).map(Some)
+                Ok(Resolution {
+                    window: Some(WindowKey::new(win)?.current(host)?),
+                    file: None,
+                })
+            }
+            Target::FileFromNode { node } => {
+                let file = context
+                    .files
+                    .get(node)
+                    .ok_or("The required predecessor did not prove a file")?;
+                file.current(&cfg.home, crate::recent_files::Root::Downloads)?;
+                Ok(Resolution {
+                    window: None,
+                    file: Some(file.clone()),
+                })
             }
         }
     }
@@ -229,6 +261,11 @@ pub(crate) fn prepare(
             StepAction::OpenDirectory { .. } => vec![Action::Folder { directory: directory.as_ref().unwrap().display().to_string() }],
             StepAction::OpenTerminal { .. } => vec![Action::Terminal { directory: directory.as_ref().unwrap().display().to_string() }],
             StepAction::OpenUrl { url } => vec![Action::Url { target: url.clone(), browser: String::new() }],
+            StepAction::FindRecentFile { extension, period } => vec![Action::FindRecentFile {
+                extension: extension.clone(),
+                period: period.clone(),
+            }],
+            StepAction::OpenFoundFile { .. } => vec![],
             StepAction::RunAction { phrase } => {
                 let actions = tools::plan_rules(phrase).ok_or("The action phrase is no longer understood")?;
                 if actions.iter().any(|action| matches!(action,
@@ -261,6 +298,9 @@ pub(crate) fn prepare(
                     _ => return Err("More than one app window is open; choose an exact window step".into()),
                 }
             }
+            StepAction::OpenFoundFile { found_by } => Target::FileFromNode {
+                node: found_by.clone(),
+            },
             _ => Target::None,
         };
         Ok(Prepared { node: node.clone(), target, directory, actions })
@@ -270,6 +310,7 @@ pub(crate) fn prepare(
 #[derive(Default)]
 struct Context {
     windows: HashMap<String, WinInfo>,
+    files: HashMap<String, crate::recent_files::FileKey>,
     opened: HashMap<String, WinInfo>,
     reversals: Vec<Reversal>,
 }
@@ -373,12 +414,12 @@ impl DesktopExecutor {
             .context
             .lock()
             .map_err(|_| "Desktop evidence unavailable")?;
-        let target = assignment
+        let resolved = assignment
             .prepared
             .resolve(self.host.as_ref(), &context, &self.cfg)?;
         let opened = context.opened.clone();
         drop(context);
-        let scope = assignment.prepared.scope(self.run, target.as_ref())?;
+        let scope = assignment.prepared.scope(self.run, Some(&resolved))?;
         self.grants.activate_job(
             &assignment.receipt,
             &assignment.scope,
@@ -391,7 +432,7 @@ impl DesktopExecutor {
             prepared: &assignment.prepared,
             stop,
             acquire: &self.acquire,
-            target: target.as_ref(),
+            target: resolved.window.as_ref(),
             launched: AtomicBool::new(false),
             consumed: AtomicBool::new(false),
             grants: &self.grants,
@@ -401,7 +442,12 @@ impl DesktopExecutor {
         if !host.permit(&step.action) {
             return Err("The exact desktop action is no longer permitted".into());
         }
-        if matches!(step.action, StepAction::WaitForWindow { .. }) {
+        if matches!(
+            step.action,
+            StepAction::WaitForWindow { .. }
+                | StepAction::FindRecentFile { .. }
+                | StepAction::OpenFoundFile { .. }
+        ) {
             host.consume_dispatch()?;
         }
         let result = steps::run_step_bound(
@@ -409,7 +455,8 @@ impl DesktopExecutor {
             &host,
             &self.cfg,
             &opened,
-            target.as_ref(),
+            resolved.window.as_ref(),
+            resolved.file.as_ref(),
             &mut |_| {},
         );
         if !host.consumed.load(Ordering::SeqCst)
@@ -493,6 +540,12 @@ impl Executor for DesktopExecutor {
                         &result.detail,
                         tools::EffectEvidence::NativeWindowObservation,
                     ),
+                    Job::Desktop {
+                        action: StepAction::FindRecentFile { .. },
+                    } => ExecutionOutcome::observed(
+                        &result.detail,
+                        tools::EffectEvidence::LocalFileMetadataObservation,
+                    ),
                     _ => ExecutionOutcome::confirmed(
                         &result.detail,
                         tools::EffectEvidence::NativeWindowReadback,
@@ -513,6 +566,9 @@ impl Executor for DesktopExecutor {
             if outcome == Outcome::Verified {
                 if let Some(win) = result.window {
                     context.windows.insert(node.id.clone(), win);
+                }
+                if let Some(file) = result.file {
+                    context.files.insert(node.id.clone(), file);
                 }
                 if let Some(win) = result.opened {
                     // A newly observed launch is also the node's typed NativeWindow
@@ -680,6 +736,22 @@ impl Host for NodeHost<'_> {
                 Ok(())
             }
         })
+    }
+    fn find_recent_file(
+        &self,
+        query: &crate::recent_files::Query,
+        home: &Path,
+    ) -> Result<crate::recent_files::FileKey, String> {
+        self.stop.check()?;
+        self.inner.find_recent_file(query, home)
+    }
+    fn open_recent_file(
+        &self,
+        file: &crate::recent_files::FileKey,
+        home: &Path,
+    ) -> Result<String, String> {
+        self.stop.check()?;
+        self.inner.open_recent_file(file, home)
     }
     fn opencode_ready(&self) -> Result<(), String> {
         Err("Desktop graph nodes cannot start coding".into())

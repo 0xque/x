@@ -4253,3 +4253,71 @@ fn decider_selected_dependency_uses_the_same_reviewed_graph_boundary() {
     assert_eq!(host.windows_now()[0].workspace, 3);
     assert_eq!(host.log(), ["Open firefox", "move firefox to 3"]);
 }
+
+#[cfg(unix)]
+fn set_service_fixture_yesterday(path: &std::path::Path) {
+    use chrono::{Local, TimeZone};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let yesterday = Local::now().date_naive().pred_opt().unwrap();
+    let local_noon = Local
+        .from_local_datetime(&yesterday.and_hms_opt(12, 0, 0).unwrap())
+        .single()
+        .unwrap();
+    let stamp = libc::timespec {
+        tv_sec: local_noon.timestamp(),
+        tv_nsec: 0,
+    };
+    let times = [stamp, stamp];
+    let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: this test owns the path and passes two initialized timestamps.
+    assert_eq!(
+        unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) },
+        0
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn spoken_recent_pdf_request_runs_as_reviewed_file_dependency_without_reading_contents() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = home.join("support");
+    let downloads = home.join("Downloads");
+    std::fs::create_dir_all(&support).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let file = downloads.join("invoice.pdf");
+    std::fs::write(&file, b"PRIVATE PDF CONTENT MUST NOT BE READ").unwrap();
+    set_service_fixture_yesterday(&file);
+
+    let (service, _, foreground) = rig();
+    service.set_workflow_dirs(support.join("workflows"), home);
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    service.set_machine(host.clone());
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+
+    let task = service
+        .plan("Friday, open the PDF I downloaded yesterday", Mode::Actions)
+        .unwrap();
+    assert_eq!(
+        task.phase,
+        Phase::AwaitingApproval,
+        "file-opening dependency graphs remain explicitly reviewed"
+    );
+    assert_eq!(task.steps.len(), 2);
+    assert!(task.steps[0].title.contains("Find one pdf file"));
+    assert!(task.steps[1].title.contains("exact local file metadata"));
+    assert!(foreground.launched.lock().unwrap().is_empty());
+
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed);
+    assert_eq!(host.log(), ["open file invoice.pdf"]);
+    assert!(
+        done.events
+            .iter()
+            .all(|event| !event.text.contains("PRIVATE PDF CONTENT")),
+        "file contents must never enter the service event stream"
+    );
+}
