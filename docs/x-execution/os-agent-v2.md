@@ -160,9 +160,19 @@ accessibility checks; capture or routing fixes should not cause UI churn.
 
 ## Milestone ledger
 
-Branch: `feat/x-voice-agent-foundation-20261211`. Commit and PR references are
-recorded after publication, together with the exact executed checks. Status
-changes below must be based on source and evidence, not intent.
+Branch: `feat/x-voice-agent-foundation-20261211`. The implementation in this
+milestone is committed as
+[`7b3f7018283a18fb5bd51bf410784a6b9a8968d6`](https://github.com/0xque/x/commit/7b3f7018283a18fb5bd51bf410784a6b9a8968d6)
+and published for review in [PR #250](https://github.com/0xque/x/pull/250).
+These references apply to V2-002 through V2-006. The published Git tree was
+verified against the tested local index (`b313634a2ec63bdeac7af8704a4a79d9280ced95`).
+The PR remains unmerged.
+
+This ledger records completed local checks and links ongoing native/hosted
+validation to the exact implementation revision. The PR's verification section
+and [checks](https://github.com/0xque/x/pull/250/checks) carry final run outcomes;
+a running check is not a pass. Documentation-only follow-up commits do not
+change the implementation revision identified above.
 
 | ID | Feature | Status | Dependencies / implementation | Tests and evidence | Commit / PR / blocker |
 |---|---|---|---|---|---|
@@ -172,7 +182,7 @@ changes below must be based on source and evidence, not intent.
 | V2-004 | Bind all compound native-window targets | Implemented; aggregate core suite passed | `service/planning.rs`, existing native controller | Eight new real Service/Controller regressions with fixture backend: ordering, close approval, identity reuse, expiry, model origin and no partial prefix | Physical compositor acceptance remains open |
 | V2-005 | Complete bounded Decider choices | Implemented; aggregate core suite passed | Existing typed Actions, quote-aware boundaries, choice provider | 27 Decider tests, including 15 new injected-provider, literal, malformed-response, Unicode and bounds regressions | No live provider accuracy/latency measurement yet |
 | V2-006 | Research, architecture and remaining-work traceability | Implemented | This record, research note, feature map and existing roadmap | Source/primary-link inspection; no benchmark winner asserted | Supporting deliverable in implementation PR |
-| V2-007 | Exact commit, remote branch, PR and CI reconciliation | Local core gates passed; publication in progress | V2-002 through V2-006 | Local test/clippy/fmt passed; actual hosted and native changed-code results pending | No merge or release authorized by this milestone |
+| V2-007 | Exact commit, remote branch, PR and CI reconciliation | Commit and PR published; local core gates passed | V2-002 through V2-006 | Published tree matches tested source; hosted and native changed-code checks attached to PR #250 | Final native/hosted outcomes are reported in the PR; no merge or release |
 
 ## Reproducible checks and evidence
 
@@ -224,9 +234,27 @@ successfully in 7m17s with Rust 1.100.0. Changed-code native gates are tracked
 separately. No real
 microphone, focused window, clipboard or account is operated by these unit checks.
 
-Record final counts, commit SHAs, hosted CI URLs and native-command results here
-after they actually run. Keep live provider, physical desktop, CPU/RAM/GPU and
-transcription benchmarks explicitly unverified until measured.
+### Published revision and continuing checks
+
+PR #250 was opened against the inspected `main` baseline with the exact source
+tree used for the core gates above. The same implementation commit was fetched
+and checked out detached in the isolated native worktree after a clean-state
+check. Native validation uses two build jobs, debug information disabled and
+lower scheduling priority. Runtime tests use a separate application-support
+directory rather than installed user settings.
+
+The existing repository workflows started automatically for the non-draft PR:
+Compile (Linux, macOS, Windows) and the macOS arm64 preview. Linux's existing
+workflow includes real Sway/X11 window smoke tests; those are separate from the
+fixture-backed compound tests. No workflow was changed or manually dispatched.
+Use the PR checks link for the current head's run links and conclusions. The
+native full-Hex Clippy and `linux::dictation` / `agent_host::wake` filter results
+are recorded in the PR verification section when they complete.
+
+Live provider accuracy, physical microphone/compositor acceptance,
+CPU/RAM/GPU usage and transcription benchmarks remain unverified. Generic
+foreground Type still targets current focus rather than an exact reviewed
+field; this milestone's target binding applies only to native Window actions.
 
 ## Remaining roadmap and completion gates
 
