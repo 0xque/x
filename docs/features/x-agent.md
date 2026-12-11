@@ -296,6 +296,23 @@ It lists batteries individually, excludes devices marked as peripherals,
 and reports unavailable status when the kernel exposes no system battery.
 The command only reads those bounded attributes.
 
+### Use local named timers
+
+In Actions mode, say “start a timer named tea for 5 minutes”, “list timers”,
+or “cancel timer tea”. Review and approve the action. The same commands
+work with `hex agent say`, followed by `hex agent approve <task-id>` and
+`hex agent status`. Use a duration between one second and 24 hours. Timer
+names are case-insensitive while running, and an active timer keeps its
+original deadline if a duplicate is requested.
+
+X stores timer deadlines and recent elapsed results locally. Canceling
+removes the exact timer you reviewed. The timer list shows remaining time
+or elapsed status. While X is running, elapsed timers appear in activity.
+Linux can also show a name-free popup when task notifications are enabled.
+With X enabled, the app resumes its timer watcher on startup. An overdue
+timer is recorded once and remains visible in the timer list. Deadlines
+follow the system clock.
+
 ### Register a project
 
 ```sh

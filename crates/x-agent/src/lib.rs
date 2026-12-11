@@ -36,6 +36,7 @@ pub mod screenshots;
 pub mod service;
 pub mod session_links;
 pub mod sys;
+pub mod timers;
 pub mod tools;
 pub mod verification;
 #[cfg(windows)]

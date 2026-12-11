@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use x_agent::phase::Phase;
 use x_agent::service::Service;
@@ -107,11 +107,34 @@ fn show_review() {
 
 pub(super) fn watch(service: &Service) {
     let mut previous_attention = None;
+    let mut last_timer_poll = Instant::now();
+    let mut timer_failed = false;
     loop {
         thread::sleep(Duration::from_millis(200));
         let notices = service.take_task_notices();
         let attention = service.task_attention();
-        let enabled = crate::labs::x_agent() && setting().load(Ordering::Acquire);
+        let agent_enabled = crate::labs::x_agent();
+        let enabled = agent_enabled && setting().load(Ordering::Acquire);
+        if agent_enabled && last_timer_poll.elapsed() >= Duration::from_secs(1) {
+            last_timer_poll = Instant::now();
+            match service.poll_timer_expiry() {
+                Ok(count) => {
+                    timer_failed = false;
+                    if enabled && count > 0 {
+                        toast(
+                            "X timer",
+                            &format!("{count} local timer(s) elapsed. List timers in X to review."),
+                        );
+                    }
+                }
+                Err(error) => {
+                    if !timer_failed {
+                        tracing::warn!(%error, "could not poll local timers");
+                    }
+                    timer_failed = true;
+                }
+            }
+        }
         // Drain while disabled, so turning notices on cannot reveal a backlog.
         if enabled {
             for notice in notices {

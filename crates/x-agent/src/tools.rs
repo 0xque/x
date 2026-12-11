@@ -14,7 +14,7 @@ const MAX_QUERY: usize = 300;
 mod outcome;
 mod rules;
 pub use rules::plan_rules;
-pub(crate) use rules::{append_steps, is_named_download_request, plan_rules_in};
+pub(crate) use rules::{append_steps, is_named_download_request, is_timer_request, plan_rules_in};
 pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
 
@@ -162,6 +162,11 @@ pub enum Action {
     Folder {
         directory: String,
     },
+    /// Local timer requests never come from a remote planner.
+    #[serde(skip_deserializing)]
+    Timer {
+        command: crate::timers::Command,
+    },
     /// Search Downloads by exact local filename without opening or reading the file.
     #[serde(skip_deserializing)]
     FindNamedDownload {
@@ -280,6 +285,7 @@ pub enum Requirement {
     SystemMedia,
     SystemBattery,
     ScopedFiles,
+    LocalTimers,
     ProjectProcess,
     GitHubRead,
     GitHubWrite,
@@ -311,6 +317,7 @@ impl Action {
             Self::Opencode => "Open OpenCode in a new temporary folder".to_string(),
             Self::Terminal { directory } => format!("Open a terminal in {directory}"),
             Self::Folder { directory } => format!("Open folder {directory}"),
+            Self::Timer { command } => command.describe(),
             Self::FindNamedDownload { name } => format!("Find {name:?} in Downloads"),
             Self::FindRecentFile { extension, period } => {
                 format!("Find one {extension} file in Downloads modified {period}")
@@ -429,6 +436,7 @@ impl Action {
                 }
             }
             Self::Copy { text } => crate::clipboard::validate(text)?,
+            Self::Timer { command } => command.validate()?,
             Self::FindNamedDownload { name } => crate::recent_files::validate_download_name(name)?,
             Self::FindRecentFile { extension, period }
             | Self::OpenRecentFile { extension, period } => {
@@ -641,6 +649,9 @@ impl Action {
             Self::BrowserTab { .. } => Err("Browser tab shortcuts run locally".into()),
             Self::System { .. } => Err("System controls run locally".into()),
             Self::Copy { .. } => Err("Copy runs through the clipboard helper".into()),
+            Self::Timer { .. } => {
+                Err("Timers run through the approved local Actions service".into())
+            }
             Self::FindNamedDownload { .. }
             | Self::FindRecentFile { .. }
             | Self::OpenRecentFile { .. } => {
@@ -1334,6 +1345,13 @@ pub fn parse_reply(raw: &str) -> Result<Reply, String> {
 pub(crate) fn validate_sequence(actions: &[Action]) -> Result<(), String> {
     if actions.len() > MAX_STEPS {
         return Err("Planner exceeded maximum allowed steps".into());
+    }
+    if actions.len() > 1
+        && actions
+            .iter()
+            .any(|action| matches!(action, Action::Timer { .. }))
+    {
+        return Err("Timer operations need their own local command".into());
     }
     if actions.len() > 1 && actions.iter().any(|a| matches!(a, Action::Session { .. })) {
         return Err("A session step must be the only step".into());

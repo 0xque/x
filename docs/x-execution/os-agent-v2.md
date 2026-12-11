@@ -438,6 +438,16 @@ checks them again before dispatch and verifies the full resulting rectangle.
 Undo restores the old rectangle only while those values still match.
 Other adapters report geometry unavailable.
 
+### Local named timers
+
+`timer.start`, `timer.list` and `timer.cancel` are standalone local Actions.
+The service stores bounded deadlines and recent expiry receipts in an
+owner-private registry. It binds cancellation to an exact timer ID at review,
+then rechecks that the timer is still running before saving. Expiry is
+tracked against the system clock and recorded before the running service
+reports it. Linux desktop notifications use the existing setting and omit
+timer names. The timer list remains available after restart.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

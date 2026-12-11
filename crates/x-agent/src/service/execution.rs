@@ -332,6 +332,9 @@ impl Service {
             }
             let execution_started = Instant::now();
             let result = match action {
+                Action::Timer { command } => {
+                    self.execute_timer(command, request.timer_target, stop)
+                }
                 Action::Type { .. } => {
                     let waited = match actions.get(i.wrapping_sub(1)) {
                         Some(launched) if launched.action.launches_window() => {

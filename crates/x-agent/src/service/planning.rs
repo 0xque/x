@@ -140,7 +140,8 @@ impl Service {
 
     /// True when this request would go to the model (the rules do not know it).
     pub fn needs_model(&self, text: &str) -> bool {
-        if tools::is_named_download_request(text)
+        if tools::is_timer_request(text)
+            || tools::is_named_download_request(text)
             || developer_journey::parse(text).is_some()
             || mixed_proposal::recognizes(text)
             || project_commands::parse(text).is_some()
@@ -254,6 +255,26 @@ impl Service {
             && let Some(result) = self.answer_current_window_reference(text)
         {
             return result;
+        }
+        if tools::is_timer_request(text) {
+            if mode != Mode::Actions {
+                return Err("Use Actions mode to manage local timers".into());
+            }
+            let actions = tools::plan_rules(text).ok_or(
+                "Use one local action: start a timer named tea for 5 minutes, list timers, or cancel timer tea",
+            )?;
+            return self.plan_task(
+                text,
+                Mode::Actions,
+                Some(actions),
+                PlanOptions {
+                    origin: Origin::Rules,
+                    source,
+                    require_review: true,
+                    voice_route: voice_route.cloned(),
+                    ..PlanOptions::default()
+                },
+            );
         }
         if mode == Mode::Actions && tools::is_named_download_request(text) {
             let actions = tools::plan_rules(text);
@@ -492,6 +513,19 @@ impl Service {
                 .into_iter()
                 .map(|action| {
                     let action = action.validate()?;
+                    let timer_target = if let Action::Timer { command } = &action {
+                        if options.origin != Origin::Rules {
+                            return Err("Timer actions must come from a direct local command".into());
+                        }
+                        let store = self.timer_store()?;
+                        if let crate::timers::Command::Cancel { name } = command {
+                            Some(store.running_id(name, crate::timers::now_ms()?)?)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                     let target = match &action {
                         Action::Window { op, target, ws } => {
                             use crate::wm::Op;
@@ -546,7 +580,7 @@ impl Service {
                         || matches!(action, Action::Computer { .. });
                     changed_focus |= unobserved_window
                         || matches!(action, Action::BrowserTab { .. });
-                    Ok((action, target))
+                    Ok((action, target, timer_target))
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -568,14 +602,16 @@ impl Service {
                 let actions: Vec<_> = prepared
                     .into_iter()
                     .enumerate()
-                    .map(|(step, (action, target))| {
-                        ActionRequest::new(
+                    .map(|(step, (action, target, timer_target))| {
+                        let mut request = ActionRequest::new(
                             ActionId { task: id, step },
                             options.origin,
                             options.source,
                             action,
                             target,
-                        )
+                        );
+                        request.timer_target = timer_target;
+                        request
                     })
                     .collect();
                 let steps = actions

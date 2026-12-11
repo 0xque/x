@@ -23,6 +23,7 @@ mod sessions;
 pub(crate) mod wake;
 mod workflows;
 
+const TIMER_STORAGE: &str = "x-timers";
 const DISABLED: &str = "X is off. Turn it on with `hex labs on x-agent`";
 
 pub fn service() -> &'static Service {
@@ -37,7 +38,7 @@ pub fn service() -> &'static Service {
                     .to_string()
             },
         );
-        let service = Service::new(
+        let mut service = Service::new(
             Arc::new(HexCli { exe }),
             Arc::new(RealLauncher),
             x_agent::harness::probe::locate(x_agent::harness::Kind::OpenCode),
@@ -48,6 +49,7 @@ pub fn service() -> &'static Service {
         ));
         restore_execution_policy(&service);
         if let Ok(dir) = crate::app_paths::support_dir() {
+            service.configure_timer_storage(dir.join(TIMER_STORAGE));
             if let Err(error) = service.configure_ledger(&dir) {
                 tracing::warn!(%error, "could not open X audit ledger");
             }
@@ -83,6 +85,19 @@ pub fn service() -> &'static Service {
         thread::spawn(move || notifications::watch(&watched));
         service
     })
+}
+
+/// Resume the owner-local watcher after startup without initializing X for
+/// people who have never used timers.
+pub(crate) fn resume_saved_timers() {
+    if crate::labs::x_agent()
+        && crate::app_paths::support_dir().is_ok_and(|dir| {
+            std::fs::symlink_metadata(dir.join(TIMER_STORAGE))
+                .is_ok_and(|metadata| metadata.is_dir())
+        })
+    {
+        background(|_| {});
+    }
 }
 
 /// Present when the person opted into trusted Actions. It lives beside the other trust

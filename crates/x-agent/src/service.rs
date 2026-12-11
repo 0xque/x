@@ -53,6 +53,7 @@ mod session_context;
 mod session_targets;
 pub(crate) mod spoken_graph;
 mod test_worktree;
+mod timers;
 mod window_dialogue;
 mod work;
 mod workflow;
@@ -359,6 +360,7 @@ pub struct Service {
     workflow_dirs: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     machine: Arc<Mutex<Arc<dyn crate::workflows::Host>>>,
     project_processes: Arc<crate::project_processes::Manager>,
+    timers: Option<crate::timers::Store>,
     github_publisher: Arc<dyn crate::github_publish::Publisher>,
     github_ci_reader: Arc<crate::github_read::PublishedCiReader>,
 }
@@ -444,6 +446,7 @@ impl Service {
             workflow_dirs: Arc::new(Mutex::new(None)),
             machine: Arc::new(Mutex::new(Arc::new(crate::workflows::system::SystemHost))),
             project_processes: Arc::new(crate::project_processes::Manager::default()),
+            timers: None,
             github_publisher: Arc::new(crate::github_publish::GhPublisher),
             github_ci_reader: Arc::new(crate::github_read::inspect_published_ci),
         }
