@@ -4673,7 +4673,14 @@ fn pull_request_publication_requires_exact_tested_artifact_and_separate_approval
     let calls = publisher.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     let (checkout, remote, spec) = &calls[0];
-    assert!(checkout.starts_with(repo.parent().unwrap()));
+    let checkout = std::fs::canonicalize(checkout).unwrap();
+    let fixture_root = std::fs::canonicalize(repo.parent().unwrap()).unwrap();
+    assert!(
+        checkout.starts_with(&fixture_root),
+        "published checkout must remain inside the fixture-owned temporary root: {} vs {}",
+        checkout.display(),
+        fixture_root.display()
+    );
     assert_eq!(remote, "origin");
     assert_eq!(spec.repository, "owner/repo");
     assert_eq!(spec.account, "owner");
