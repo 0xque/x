@@ -56,6 +56,33 @@ pub(crate) fn print(reply: ControlReply, output: Output) -> u8 {
                 );
             }
         }
+        ControlReply::AgentProjectTasks {
+            project,
+            tasks,
+            changed,
+        } => {
+            if tasks.is_empty() {
+                println!(
+                    "{} configured tasks for {}",
+                    if changed { "Updated" } else { "No" },
+                    project.name
+                );
+            }
+            for task in tasks {
+                let readiness = task
+                    .readiness
+                    .as_deref()
+                    .map_or(String::new(), |url| format!(" · ready {url}"));
+                println!(
+                    "{}  {}  {}{}{}",
+                    task.id,
+                    task.name,
+                    task.command_summary(),
+                    readiness,
+                    if changed { " · updated" } else { "" }
+                );
+            }
+        }
         ControlReply::AgentSessions { sessions, selected } => {
             if sessions.is_empty() {
                 println!("No OpenCode sessions in this project");

@@ -221,11 +221,38 @@ impl ControlRequest {
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum ProjectCommand {
     List,
-    Register { name: String, path: String },
-    Use { query: String },
-    AliasAdd { id: String, alias: String },
-    AliasRemove { id: String, alias: String },
-    Forget { id: String },
+    Register {
+        name: String,
+        path: String,
+    },
+    Use {
+        query: String,
+    },
+    AliasAdd {
+        id: String,
+        alias: String,
+    },
+    AliasRemove {
+        id: String,
+        alias: String,
+    },
+    TaskList {
+        project: String,
+    },
+    TaskSet {
+        project: String,
+        id: String,
+        name: String,
+        argv: Vec<String>,
+        readiness: Option<String>,
+    },
+    TaskRemove {
+        project: String,
+        id: String,
+    },
+    Forget {
+        id: String,
+    },
 }
 
 /// What `hex agent` asks X to do. Default requires approval; Autonomous may run safe Actions directly.
@@ -450,6 +477,11 @@ pub enum ControlReply {
     AgentProjects {
         projects: Vec<x_agent::projects::Project>,
         registered: bool,
+    },
+    AgentProjectTasks {
+        project: Box<x_agent::projects::Project>,
+        tasks: Vec<x_agent::project_tasks::ProjectTask>,
+        changed: bool,
     },
     AgentSessions {
         sessions: Vec<x_agent::harness::Session>,

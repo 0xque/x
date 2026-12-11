@@ -466,6 +466,33 @@ pub enum ProjectCli {
         #[command(flatten)]
         output: Output,
     },
+    /// List owner-configured argv-only tasks for one registered project.
+    TaskList {
+        project: String,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Add or replace one owner-configured task. Command arguments follow the final double dash.
+    TaskSet {
+        project: String,
+        id: String,
+        name: String,
+        /// Optional loopback HTTP readiness endpoint, for example http://127.0.0.1:3000/.
+        #[arg(long)]
+        readiness: Option<String>,
+        /// Program and arguments. No shell is involved.
+        #[arg(last = true, required = true, num_args = 1..)]
+        argv: Vec<String>,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Remove one configured task by exact project and task IDs.
+    TaskRemove {
+        project: String,
+        id: String,
+        #[command(flatten)]
+        output: Output,
+    },
     /// Remove a project from X's registry using its ID.
     Forget {
         id: String,
@@ -1601,6 +1628,68 @@ mod tests {
         ));
         assert!(Args::try_parse_from(["hex", "agent", "projects", "use"]).is_err());
         assert!(Args::try_parse_from(["hex", "agent", "projects", "alias-remove", "id"]).is_err());
+    }
+
+    #[test]
+    fn project_task_cli_requires_explicit_argv_and_preserves_readiness_as_data() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        let parsed = Args::try_parse_from([
+            "hex",
+            "agent",
+            "projects",
+            "task-set",
+            "Chamber",
+            "dev",
+            "Development server",
+            "--readiness",
+            "http://127.0.0.1:3000/health",
+            "--",
+            "npm",
+            "run",
+            "dev",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::Projects {
+                    command: ProjectCli::TaskSet {
+                        project,
+                        id,
+                        name,
+                        readiness: Some(readiness),
+                        argv,
+                        ..
+                    }
+                }
+            } if project == "Chamber"
+                && id == "dev"
+                && name == "Development server"
+                && readiness == "http://127.0.0.1:3000/health"
+                && argv == ["npm", "run", "dev"]
+        ));
+        assert!(
+            Args::try_parse_from([
+                "hex", "agent", "projects", "task-set", "Chamber", "dev", "Dev", "npm", "run",
+                "dev",
+            ])
+            .is_err(),
+            "argv must be explicitly separated from X CLI options"
+        );
+        assert!(
+            Args::try_parse_from(["hex", "agent", "projects", "task-list", "Chamber",]).is_ok()
+        );
+        assert!(
+            Args::try_parse_from(["hex", "agent", "projects", "task-remove", "Chamber", "dev",])
+                .is_ok()
+        );
     }
 
     #[test]

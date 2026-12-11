@@ -26,6 +26,7 @@ pub mod hexcli;
 pub mod opencode;
 pub mod phase;
 pub mod planner;
+pub mod project_tasks;
 pub mod projects;
 pub mod quick;
 pub mod recent_files;
