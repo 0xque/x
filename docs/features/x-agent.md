@@ -338,7 +338,8 @@ is refused if the head moved.
 The compact result classifies the exact observed check set as passing, failing,
 pending, incomplete or no-checks. Unknown check values and truncated check sets
 are never promoted to passing. A known failure remains failing even when other
-metadata is incomplete.
+metadata is incomplete. Skipped and neutral checks are counted separately.
+A passing result requires at least one successful check.
 
 This path does not request logs, annotations, job output or credentials, and it
 does not create write authority. A passing summary is a point-in-time CI

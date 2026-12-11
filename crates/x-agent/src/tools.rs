@@ -451,7 +451,7 @@ impl Action {
                 if !crate::github_read::repository_ok(repository)
                     || *number == 0
                     || !crate::github_read::account_ok(account)
-                    || !crate::worktrees::valid_commit(head)
+                    || !crate::github_read::head_ok(head)
                 {
                     return Err(
                         "CI inspection requires exact repository, nonzero PR, account and full head commit"

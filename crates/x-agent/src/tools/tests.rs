@@ -750,6 +750,16 @@ fn github_ci_inspection_is_registered_read_only_and_not_remote_planner_authority
     .unwrap();
     assert_eq!(action.capability().id, "developer.github.inspect_ci");
     assert_eq!(action.requirements(), &[Requirement::GitHubRead]);
+    assert!(
+        Action::InspectPullRequestCi {
+            repository: "owner/repo".into(),
+            number: 7,
+            account: "owner".into(),
+            head: "a".repeat(64),
+        }
+        .validate()
+        .is_err()
+    );
     assert_eq!(action.risk(), Risk::Safe);
     assert!(matches!(
         action.capability().verification,

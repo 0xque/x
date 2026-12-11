@@ -81,6 +81,7 @@ pub struct CiSummary {
     pub state: CiState,
     pub total: usize,
     pub passing: usize,
+    pub skipped_or_neutral: usize,
     pub failing: usize,
     pub pending: usize,
     pub unknown: usize,
@@ -143,6 +144,10 @@ pub(crate) fn account_ok(login: &str) -> bool {
         && login
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+pub(crate) fn head_ok(head: &str) -> bool {
+    head.len() == 40 && crate::worktrees::valid_commit(head)
 }
 
 pub(crate) fn repository_ok(repo: &str) -> bool {
@@ -284,7 +289,7 @@ fn inspect_ci_with(
     expected_head: &str,
     reader: &dyn Reader,
 ) -> Result<CiSummary, String> {
-    if !crate::worktrees::valid_commit(expected_head) || expected_head.len() != 40 {
+    if !head_ok(expected_head) {
         return Err("CI inspection requires one exact full GitHub commit".into());
     }
     let observed_account = read_account(repository, number, expected_account, reader)?;
@@ -306,6 +311,7 @@ fn summarize_ci(repository: &str, pr: CiPull) -> CiSummary {
     let total = pr.status_check_rollup.len();
     let checks_truncated = total > MAX_CHECKS;
     let mut passing = 0usize;
+    let mut skipped_or_neutral = 0usize;
     let mut failing = 0usize;
     let mut pending = 0usize;
     let mut unknown = 0usize;
@@ -323,8 +329,10 @@ fn summarize_ci(repository: &str, pr: CiPull) -> CiSummary {
                 } else {
                     unknown += 1;
                 }
-            } else if matches!(conclusion.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED") {
+            } else if conclusion == "SUCCESS" {
                 passing += 1;
+            } else if matches!(conclusion.as_str(), "NEUTRAL" | "SKIPPED") {
+                skipped_or_neutral += 1;
             } else if matches!(
                 conclusion.as_str(),
                 "FAILURE"
@@ -358,7 +366,7 @@ fn summarize_ci(repository: &str, pr: CiPull) -> CiSummary {
         CiState::Incomplete
     } else if pending > 0 {
         CiState::Pending
-    } else if passing == total {
+    } else if passing > 0 && passing + skipped_or_neutral == total {
         CiState::Passing
     } else {
         CiState::Incomplete
@@ -372,6 +380,7 @@ fn summarize_ci(repository: &str, pr: CiPull) -> CiSummary {
         state,
         total,
         passing,
+        skipped_or_neutral,
         failing,
         pending,
         unknown,
@@ -445,8 +454,7 @@ fn inspect_with(
     let observed_account = read_account(repository, number, expected_account, reader)?;
     let pr: Pull = read_pull(repository, number, FIELDS, reader)?;
     let expected_url = verified_url(repository, number, pr.number, &pr.url)?;
-    if pr.head_ref_oid.len() != 40
-        || !crate::worktrees::valid_commit(&pr.head_ref_oid)
+    if !head_ok(&pr.head_ref_oid)
         || !matches!(pr.state.as_str(), "OPEN" | "CLOSED" | "MERGED")
         || !matches!(
             pr.mergeable.as_str(),
@@ -474,7 +482,7 @@ fn inspect_with(
         merge_commit: pr
             .merge_commit
             .map(|commit| commit.oid)
-            .filter(|oid| oid.len() == 40 && crate::worktrees::valid_commit(oid)),
+            .filter(|oid| head_ok(oid)),
         mergeability: pr.mergeable,
         review_decision: display(&pr.review_decision, 80),
         checks: pr
@@ -684,6 +692,12 @@ mod tests {
             CiState::Incomplete
         );
         assert_eq!(ci(vec![completed("SUCCESS")]).state, CiState::Passing);
+        let unexecuted = ci(vec![completed("SKIPPED"), completed("NEUTRAL")]);
+        assert_eq!(unexecuted.state, CiState::Incomplete);
+        assert_eq!((unexecuted.passing, unexecuted.skipped_or_neutral), (0, 2));
+        let mixed = ci(vec![completed("SUCCESS"), completed("SKIPPED")]);
+        assert_eq!(mixed.state, CiState::Passing);
+        assert_eq!((mixed.passing, mixed.skipped_or_neutral), (1, 1));
         let truncated = ci(vec![completed("SUCCESS"); MAX_CHECKS + 1]);
         assert!(truncated.checks_truncated);
         assert_eq!(truncated.state, CiState::Incomplete);
