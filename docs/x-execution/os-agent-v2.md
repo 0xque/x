@@ -366,6 +366,17 @@ Sixteen tests were ignored. The current merge tree's code-shape failures
 are `crates/x-agent/src/tools.rs` and `src/control/cli.rs`; the older
 `src/app_settings.rs` location no longer exceeds the non-test ceiling.
 
+### Verified window unmaximize
+
+The `window.unmaximize` operation uses the existing window adapters and
+binding checks for spoken Actions plans. The controller verifies the native
+window identity, visible state, original workspace and unmaximized state.
+Undo rechecks the recorded post-state before restoring maximization.
+Regression coverage includes a focus change after review, a compositor that
+acknowledges without changing state and a window moved after the change. The
+Sway smoke extends its real disposable window journey with unmaximize and
+undo. Installed Hyprland acceptance remains pending.
+
 ## Remaining roadmap and completion gates
 
 | Milestone | Deliverable and acceptance gate |

@@ -457,6 +457,7 @@ fn natural_window_synonyms_preserve_catalog_target_validation() {
         ("hide the terminal", Op::Minimize),
         ("tuck the terminal away", Op::Minimize),
         ("fullscreen Firefox", Op::Maximize),
+        ("unmaximize Firefox", Op::Unmaximize),
         ("show Firefox", Op::Focus),
         ("bring the terminal to the front", Op::Focus),
         ("bring up my browser", Op::Focus),
@@ -551,7 +552,7 @@ fn live_hyprland() {
     assert_eq!(c.backend.workspace().unwrap(), previous_workspace);
 
     assert!(!me(&c).unwrap().maximized);
-    c.maximize(&start).unwrap();
+    c.set_maximized(&start, true).unwrap();
     assert!(me(&c).unwrap().maximized);
     ask(&mut c, "undo").unwrap();
     assert!(!me(&c).unwrap().maximized);
@@ -620,13 +621,93 @@ fn live_sway() {
     let maximized = controller.run(&request(Op::Maximize, None)).unwrap();
     assert!(maximized.undoable);
     assert!(own_window(&controller).unwrap().maximized);
+    let unmaximized = controller.run(&request(Op::Unmaximize, None)).unwrap();
+    assert!(unmaximized.undoable);
+    let window = own_window(&controller).unwrap();
+    assert!(window.same_identity(&original));
+    assert_eq!(window.workspace, original.workspace);
+    assert!(!window.maximized);
     controller.run(&request(Op::Undo, None)).unwrap();
-    assert!(!own_window(&controller).unwrap().maximized);
+    assert!(own_window(&controller).unwrap().maximized);
     controller.run(&request(Op::Focus, None)).unwrap();
     controller.run(&request(Op::Close, None)).unwrap();
     assert!(own_window(&controller).is_none());
     let _ = foot.kill();
     let _ = foot.wait();
+}
+
+#[test]
+fn unmaximize_uses_the_reviewed_identity_and_restore_undo() {
+    let mut first = win("0x1", "firefox", "First", 1);
+    let mut second = win("0x2", "foot", "Second", 1);
+    first.maximized = true;
+    second.maximized = true;
+    let fake = world(vec![first.clone(), second]);
+    let mut controller = Controller::new(Box::new(fake.clone())).with_catalog(catalog);
+    let request = p("unmaximize this window").unwrap();
+    let prepared = controller.prepare_window(&request).unwrap();
+
+    fake.0.lock().unwrap().focus = Some("0x2".into());
+    let outcome = controller
+        .run_with_target(&request, Some(&prepared))
+        .unwrap();
+    assert_eq!(outcome.effect, Effect::Confirmed);
+    assert!(outcome.undoable);
+    let visible = fake.windows().unwrap();
+    assert!(visible[0].same_identity(&first));
+    assert_eq!(visible[0].place, first.place);
+    assert!(!visible[0].maximized);
+    assert!(visible[1].maximized);
+
+    let no_change = controller
+        .run_with_target(&request, Some(&prepared))
+        .unwrap();
+    assert!(!no_change.undoable);
+    ask(&mut controller, "undo").unwrap();
+    assert!(fake.windows().unwrap()[0].maximized);
+    assert_eq!(
+        fake.0.lock().unwrap().log,
+        [
+            Cmd::Maximize {
+                win: "0x1".into(),
+                on: false
+            },
+            Cmd::Maximize {
+                win: "0x1".into(),
+                on: true
+            },
+        ]
+    );
+}
+
+#[test]
+fn unmaximize_requires_native_readback_and_refuses_stale_undo() {
+    let mut window = win("0x1", "firefox", "First", 1);
+    window.maximized = true;
+    let fake = world(vec![window]);
+    let mut controller = Controller::new(Box::new(fake.clone())).with_catalog(catalog);
+    fake.0.lock().unwrap().inert = true;
+    assert!(matches!(
+        ask(&mut controller, "unmaximize Firefox"),
+        Err(WmError::Unverified(_))
+    ));
+    assert!(matches!(
+        ask(&mut controller, "undo"),
+        Err(WmError::NothingToUndo)
+    ));
+
+    fake.0.lock().unwrap().inert = false;
+    ask(&mut controller, "unmaximize Firefox").unwrap();
+    {
+        let mut state = fake.0.lock().unwrap();
+        state.wins[0].workspace = 2;
+        state.wins[0].place = Place::N(2);
+    }
+    assert!(matches!(
+        ask(&mut controller, "undo"),
+        Err(WmError::StaleUndo(_))
+    ));
+    assert_eq!(fake.0.lock().unwrap().log.len(), 2);
 }
 
 #[test]

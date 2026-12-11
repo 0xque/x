@@ -199,6 +199,7 @@ pub enum Op {
     Move,
     Workspace,
     Maximize,
+    Unmaximize,
     Minimize,
     Close,
     List,
@@ -486,14 +487,14 @@ impl Controller {
                     let ws = self.target_ws(req.ws.as_ref())?;
                     self.move_to(&win, ws)
                 }
-                Op::Maximize => {
+                Op::Maximize | Op::Unmaximize => {
                     let win = match prepared {
                         Some(target) => {
                             self.prepared_window(target, &all, focused.as_ref(), false)?
                         }
                         None => self.resolve(&req.target, &all, focused.as_ref(), false)?,
                     };
-                    self.maximize(&win)
+                    self.set_maximized(&win, req.op == Op::Maximize)
                 }
                 Op::Minimize => {
                     let win = match prepared {
@@ -573,7 +574,9 @@ impl Controller {
                 let dest = self.target_ws(pending.request.ws.as_ref())?;
                 self.move_to(&win, dest)
             }
-            Op::Maximize => self.maximize(&win),
+            Op::Maximize | Op::Unmaximize => {
+                self.set_maximized(&win, pending.request.op == Op::Maximize)
+            }
             Op::Minimize => self.minimize(&win),
             Op::Close => self.close(&win),
             _ => Err(WmError::Unsupported(
@@ -806,21 +809,42 @@ impl Controller {
         ))
     }
 
-    fn maximize(&mut self, win: &WinInfo) -> Result<Outcome, WmError> {
-        if win.maximized {
-            return Ok(done(format!("{} is already maximized", label(win)), false));
+    fn set_maximized(&mut self, win: &WinInfo, on: bool) -> Result<Outcome, WmError> {
+        if !on && win.minimized {
+            return Err(WmError::Unsupported(
+                "Select a visible maximized window".into(),
+            ));
         }
-        let id = win.id.clone();
-        self.apply(
-            &Cmd::Maximize {
-                win: id.clone(),
-                on: true,
-            },
-            "Maximize",
-            |c| c.window(win).is_ok_and(|w| w.is_some_and(|w| w.maximized)),
-        )?;
+        if win.maximized == on {
+            if !on {
+                self.require(&Cmd::Maximize {
+                    win: win.id.clone(),
+                    on,
+                })?;
+            }
+            let action = if on { "maximized" } else { "unmaximized" };
+            return Ok(done(format!("{} is already {action}", label(win)), false));
+        }
+        let action = if on { "Maximize" } else { "Unmaximize" };
+        self.apply_maximized(win, on, action)?;
         self.push(Undo::Maximize(win.clone()));
-        Ok(done(format!("Maximized {}", label(win)), true))
+        let completed = if on { "Maximized" } else { "Unmaximized" };
+        Ok(done(format!("{completed} {}", label(win)), true))
+    }
+
+    fn apply_maximized(&mut self, win: &WinInfo, on: bool, action: &str) -> Result<(), WmError> {
+        let cmd = Cmd::Maximize {
+            win: win.id.clone(),
+            on,
+        };
+        self.apply(&cmd, action, |controller| {
+            controller.window(win).is_ok_and(|current| {
+                current.is_some_and(|current| {
+                    current.maximized == on
+                        && (on || !current.minimized && current.place == win.place)
+                })
+            })
+        })
     }
 
     fn minimize(&mut self, win: &WinInfo) -> Result<Outcome, WmError> {
@@ -896,19 +920,17 @@ impl Controller {
                 )?;
                 format!("Moved {} back", label(&old))
             }
-            (Undo::Maximize(old), Some(_)) => {
-                let id = old.id.clone();
-                self.apply(
-                    &Cmd::Maximize {
-                        win: id.clone(),
-                        on: false,
-                    },
-                    "Restore",
-                    |c| {
-                        c.window(&old)
-                            .is_ok_and(|w| w.is_some_and(|w| !w.maximized))
-                    },
-                )?;
+            (Undo::Maximize(old), Some(current)) => {
+                if current.maximized == old.maximized
+                    || current.minimized
+                    || current.place != old.place
+                {
+                    return Err(WmError::StaleUndo(format!(
+                        "{} changed since the command",
+                        label(&old)
+                    )));
+                }
+                self.apply_maximized(&current, old.maximized, "Restore window state")?;
                 format!("Restored {}", label(&old))
             }
             (Undo::Minimize(old), Some(_)) => {

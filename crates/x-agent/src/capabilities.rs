@@ -810,6 +810,24 @@ registry! {
         undo: Undo::Conditional,
         preconditions: "Window backend and exact target required.",
     };
+    UNMAXIMIZE: Action::Window { op: Op::Unmaximize, .. } => Capability {
+        id: "window.unmaximize",
+        category: "Desktop",
+        title: "Unmaximize window",
+        description: "Restore an identified visible maximized window to its normal state.",
+        example: "unmaximize this window",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified unmaximized state of the exact visible window" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Maximize)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Window backend, exact stable identity and visible window required. Undo rechecks that the post-state is unchanged.",
+    };
     MINIMIZE: Action::Window { op: Op::Minimize, .. } => Capability {
         id: "window.minimize",
         category: "Desktop",

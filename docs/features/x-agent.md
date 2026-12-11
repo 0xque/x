@@ -240,6 +240,15 @@ supplies a finished transcript at the speech-to-text boundary. It exercises
 the Agent voice service and real compositor readback, including approval and
 Stop. This check begins after speech recognition and does not use a microphone.
 
+### Unmaximize a visible window
+
+Say “unmaximize this window” or “unmaximize Firefox” in Actions mode.
+X resolves the exact window in the current desktop backend and verifies
+that the same window is visible and no longer maximized in its original
+workspace. It declines to restore minimized windows through this operation.
+“Undo that” re-maximizes the same window if its verified post-state is still
+current. Check the generated command catalog for backend availability.
+
 ### Register a project
 
 ```sh

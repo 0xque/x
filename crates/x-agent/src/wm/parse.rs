@@ -191,6 +191,8 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
         ("minimize", Op::Minimize),
         ("hide", Op::Minimize),
         ("maximize", Op::Maximize),
+        ("unmaximize", Op::Unmaximize),
+        ("unmaximise", Op::Unmaximize),
         ("fullscreen", Op::Maximize),
         ("close", Op::Close),
         ("quit", Op::Close),
