@@ -148,6 +148,10 @@ pub trait Backend: Send {
     fn windows(&self) -> Result<Vec<WinInfo>, WmError>;
     fn focused(&self) -> Result<Option<String>, WmError>;
     fn workspace(&self) -> Result<i64, WmError>;
+    /// Observe the active workspace and reject ambiguous or unavailable destinations.
+    fn workspace_for_switch(&self, _destination: i64) -> Result<i64, WmError> {
+        self.workspace()
+    }
     fn run(&self, cmd: &Cmd) -> Result<(), WmError>;
     /// Restore a minimized window without fabricating a virtual-desktop index.
     /// Compositor backends restore via their existing move semantics.
@@ -215,6 +219,8 @@ pub enum Op {
     Back,
     Move,
     Workspace,
+    #[serde(rename = "return_workspace")]
+    ReturnWorkspace,
     Maximize,
     Unmaximize,
     Fullscreen,
@@ -332,7 +338,7 @@ fn fullscreen_command(win: &WinInfo, on: bool) -> Cmd {
 }
 
 enum Undo {
-    Workspace(i64),
+    Workspace { from: i64, to: i64 },
     Focus(WinInfo),
     Move(WinInfo),
     Maximize(WinInfo),
@@ -343,7 +349,7 @@ enum Undo {
 impl Undo {
     fn win(&self) -> Option<&WinInfo> {
         match self {
-            Self::Workspace(_) => None,
+            Self::Workspace { .. } => None,
             Self::Focus(w)
             | Self::Move(w)
             | Self::Maximize(w)
@@ -489,9 +495,12 @@ impl Controller {
                 }),
                 Op::Undo => self.undo(&all),
                 Op::Workspace => {
-                    let ws = self.target_ws(req.ws.as_ref())?;
-                    self.switch(ws)
+                    self.require(&Cmd::Workspace(1))?;
+                    let from = self.backend.workspace()?;
+                    let to = self.target_ws(req.ws.as_ref(), Some(from))?;
+                    self.switch(from, to)
                 }
+                Op::ReturnWorkspace => self.return_workspace(),
                 Op::Back => {
                     let prev = match prepared {
                         Some(target) => {
@@ -517,7 +526,7 @@ impl Controller {
                         }
                         None => self.resolve(&req.target, &all, focused.as_ref(), false)?,
                     };
-                    let ws = self.target_ws(req.ws.as_ref())?;
+                    let ws = self.target_ws(req.ws.as_ref(), None)?;
                     self.move_to(&win, ws)
                 }
                 Op::Maximize | Op::Unmaximize | Op::Fullscreen | Op::ExitFullscreen => {
@@ -609,7 +618,7 @@ impl Controller {
                 self.focus(&win, focused)
             }
             Op::Move => {
-                let dest = self.target_ws(pending.request.ws.as_ref())?;
+                let dest = self.target_ws(pending.request.ws.as_ref(), None)?;
                 self.move_to(&win, dest)
             }
             Op::Maximize | Op::Unmaximize => {
@@ -723,11 +732,18 @@ impl Controller {
         }
     }
 
-    fn target_ws(&self, ws: Option<&Ws>) -> Result<i64, WmError> {
+    fn target_ws(&self, ws: Option<&Ws>, observed: Option<i64>) -> Result<i64, WmError> {
         let n = match ws.ok_or_else(|| WmError::NotFound("Which workspace?".into()))? {
             Ws::N(n) => i64::from(*n),
-            Ws::Next => self.backend.workspace()? + 1,
-            Ws::Prev => self.backend.workspace()? - 1,
+            step @ (Ws::Next | Ws::Prev) => {
+                let current = observed.map_or_else(|| self.backend.workspace(), Ok)?;
+                if !WORKSPACES.contains(&current) {
+                    return Err(WmError::NotFound(
+                        "The active workspace is outside 1-10".into(),
+                    ));
+                }
+                current + if *step == Ws::Next { 1 } else { -1 }
+            }
         };
         if WORKSPACES.contains(&n) {
             Ok(n)
@@ -774,17 +790,57 @@ impl Controller {
             && self.window(expected).is_ok_and(|window| window.is_some())
     }
 
-    fn switch(&mut self, ws: i64) -> Result<Outcome, WmError> {
-        let from = self.backend.workspace()?;
-        if from == ws {
-            return Ok(done(format!("Already on workspace {ws}"), false));
+    fn switch(&mut self, from: i64, to: i64) -> Result<Outcome, WmError> {
+        if from == to {
+            if self.backend.workspace_for_switch(to)? != to {
+                return Err(WmError::NotFound(
+                    "The active workspace changed before the switch".into(),
+                ));
+            }
+            return Ok(done(format!("Already on workspace {to}"), false));
         }
-        let cmd = Cmd::Workspace(ws);
-        self.apply(&cmd, &format!("Workspace {ws}"), |c| {
-            c.backend.workspace().is_ok_and(|now| now == ws)
-        })?;
-        self.push(Undo::Workspace(from));
-        Ok(done(format!("Now on workspace {ws}"), true))
+        self.apply_workspace(from, to)?;
+        let undoable = WORKSPACES.contains(&from);
+        if undoable {
+            self.push(Undo::Workspace { from, to });
+        }
+        Ok(done(format!("Now on workspace {to}"), undoable))
+    }
+
+    fn return_workspace(&mut self) -> Result<Outcome, WmError> {
+        self.require(&Cmd::Workspace(1))?;
+        let Some((from, to)) = self.history.iter().rev().find_map(|(at, undo)| match undo {
+            Undo::Workspace { from, to } if at.elapsed() <= UNDO_TTL => Some((*from, *to)),
+            _ => None,
+        }) else {
+            return Err(WmError::NotFound(
+                "No recent verified workspace switch to return from".into(),
+            ));
+        };
+        if self.backend.workspace()? != to {
+            return Err(WmError::NotFound(
+                "The active workspace changed since X switched it".into(),
+            ));
+        }
+        self.switch(to, from)
+    }
+
+    fn apply_workspace(&self, from: i64, to: i64) -> Result<(), WmError> {
+        if self.backend.workspace_for_switch(to)? != from {
+            return Err(WmError::NotFound(
+                "The active workspace changed before the switch".into(),
+            ));
+        }
+        self.apply(
+            &Cmd::Workspace(to),
+            &format!("Workspace {to}"),
+            |controller| {
+                controller
+                    .backend
+                    .workspace_for_switch(to)
+                    .is_ok_and(|active| active == to)
+            },
+        )
     }
 
     fn focus(&mut self, win: &WinInfo, before: Option<WinInfo>) -> Result<Outcome, WmError> {
@@ -983,7 +1039,13 @@ impl Controller {
 
     fn revert(&mut self, undo: Undo, now: Option<WinInfo>) -> Result<Outcome, WmError> {
         let outcome = match (undo, now) {
-            (Undo::Workspace(ws), _) => self.switch_quiet(ws)?,
+            (Undo::Workspace { from, to }, _) => {
+                if self.backend.workspace()? != to {
+                    return Err(WmError::StaleUndo("the active workspace changed".into()));
+                }
+                self.apply_workspace(to, from)?;
+                format!("Back on workspace {from}")
+            }
             (Undo::Focus(old), Some(_)) => {
                 self.apply(&Cmd::Focus(old.id.clone()), "Focus", |c| c.has_focus(&old))?;
                 format!("Focus back on {}", label(&old))
@@ -1051,13 +1113,6 @@ impl Controller {
             _ => return Err(WmError::StaleUndo("the window changed".into())),
         };
         Ok(done(outcome, false))
-    }
-
-    fn switch_quiet(&mut self, ws: i64) -> Result<String, WmError> {
-        self.apply(&Cmd::Workspace(ws), &format!("Workspace {ws}"), |c| {
-            c.backend.workspace().is_ok_and(|now| now == ws)
-        })?;
-        Ok(format!("Back on workspace {ws}"))
     }
 }
 

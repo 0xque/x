@@ -134,6 +134,38 @@ fn fullscreen_conflict(node: &Value, workspace: i64, target_workspace: i64, targ
     })
 }
 
+fn switch_source(workspaces: &Value, destination: i64) -> Result<i64, WmError> {
+    let workspaces = workspaces
+        .as_array()
+        .ok_or_else(|| WmError::Backend("unreadable workspace list".into()))?;
+    let active = workspaces
+        .iter()
+        .filter(|w| w["focused"] == true)
+        .collect::<Vec<_>>();
+    let [active] = active.as_slice() else {
+        return Err(WmError::Backend(
+            "expected a single focused workspace".into(),
+        ));
+    };
+    let active = active["num"]
+        .as_i64()
+        .ok_or_else(|| WmError::Backend("unreadable active workspace".into()))?;
+    for number in [active, destination] {
+        if number > 0
+            && workspaces
+                .iter()
+                .filter(|w| w["num"].as_i64() == Some(number))
+                .nth(1)
+                .is_some()
+        {
+            return Err(WmError::Unsupported(format!(
+                "Workspace {number} is ambiguous"
+            )));
+        }
+    }
+    Ok(active)
+}
+
 impl Backend for I3 {
     fn name(&self) -> &'static str {
         self.label
@@ -173,10 +205,17 @@ impl Backend for I3 {
             .ok_or_else(|| WmError::Backend("no focused workspace".into()))
     }
 
+    fn workspace_for_switch(&self, destination: i64) -> Result<i64, WmError> {
+        switch_source(&self.json("get_workspaces")?, destination)
+    }
+
     fn run(&self, cmd: &Cmd) -> Result<(), WmError> {
         match cmd {
             Cmd::Focus(id) => self.command(&format!("[con_id={}] focus", numeric(id)?)),
-            Cmd::Workspace(n) => self.command(&format!("workspace number {n}")),
+            Cmd::Workspace(n) if super::WORKSPACES.contains(n) => {
+                self.command(&format!("workspace --no-auto-back-and-forth number {n}"))
+            }
+            Cmd::Workspace(_) => Err(WmError::Unsupported("Workspace must be 1-10".into())),
             Cmd::Move {
                 win,
                 to: Place::N(ws),
@@ -230,6 +269,27 @@ impl Backend for I3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_source_refuses_ambiguous_numbered_workspaces() {
+        let workspaces = serde_json::json!([
+            {"num": 1, "focused": true},
+            {"num": 2, "focused": false, "name": "2: fixtures"},
+            {"num": 2, "focused": false, "name": "2: other"}
+        ]);
+        assert_eq!(switch_source(&workspaces, 3).unwrap(), 1);
+        assert!(matches!(
+            switch_source(&workspaces, 2),
+            Err(WmError::Unsupported(_))
+        ));
+        let mut workspaces = workspaces;
+        workspaces[0]["focused"] = Value::Bool(false);
+        workspaces[2]["focused"] = Value::Bool(true);
+        assert!(matches!(
+            switch_source(&workspaces, 1),
+            Err(WmError::Unsupported(_))
+        ));
+    }
 
     #[test]
     fn fullscreen_guard_checks_split_containers_and_global_scope() {

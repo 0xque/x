@@ -507,8 +507,8 @@ impl Service {
                                     | Op::Minimize
                                     | Op::Close
                             );
-                            if compound && *op == Op::Undo {
-                                return Err("Undo needs its own reviewed command".into());
+                            if compound && matches!(op, Op::Undo | Op::ReturnWorkspace) {
+                                return Err("Undo and workspace return need their own reviewed command".into());
                             }
                             if compound && needs_window && unobserved_window {
                                 return Err("A preceding launch or computer action has no verified window result. Use a saved workflow or issue the window command after it finishes. Nothing was run.".into());

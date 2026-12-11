@@ -128,11 +128,13 @@ fn parse_active(text: &str) -> Option<String> {
 }
 
 fn parse_workspace(text: &str) -> Option<i64> {
-    text.lines().find_map(|line| {
+    let mut active = text.lines().filter_map(|line| {
         let mut cols = line.split_whitespace();
         let desk = cols.next()?.parse::<i64>().ok()?;
-        (cols.next()? == "*" && (0..10).contains(&desk)).then_some(desk + 1)
-    })
+        (cols.next()? == "*").then_some(desk)
+    });
+    let desk = active.next()?;
+    (active.next().is_none() && (0..10).contains(&desk)).then(|| desk + 1)
 }
 
 impl X11 {
@@ -198,6 +200,25 @@ impl Backend for X11 {
 
     fn workspace(&self) -> Result<i64, WmError> {
         parse_workspace(&output("wmctrl", &["-d"])?)
+            .ok_or_else(|| WmError::Backend("Cannot read current X11 workspace".into()))
+    }
+
+    fn workspace_for_switch(&self, destination: i64) -> Result<i64, WmError> {
+        if !super::WORKSPACES.contains(&destination) {
+            return Err(WmError::Unsupported("Workspace must be 1-10".into()));
+        }
+        let desktops = output("wmctrl", &["-d"])?;
+        if !desktops.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .and_then(|desk| desk.parse::<i64>().ok())
+                == Some(destination - 1)
+        }) {
+            return Err(WmError::NotFound(format!(
+                "Workspace {destination} is unavailable"
+            )));
+        }
+        parse_workspace(&desktops)
             .ok_or_else(|| WmError::Backend("Cannot read current X11 workspace".into()))
     }
 
@@ -373,6 +394,27 @@ mod tests {
 
         backend.run(&Cmd::Focus(original.id.clone())).unwrap();
         let mut controller = crate::wm::Controller::new(Box::new(X11));
+        let command = |text| crate::wm::parse::parse(text).unwrap();
+        assert!(matches!(
+            controller.run(&command("switch to workspace 10")),
+            Err(WmError::NotFound(_))
+        ));
+        assert_eq!(backend.workspace().unwrap(), original.workspace);
+        assert!(
+            controller
+                .run(&command("switch to workspace 2"))
+                .unwrap()
+                .undoable
+        );
+        assert_eq!(backend.workspace().unwrap(), 2);
+        controller
+            .run(&command("return to the last workspace"))
+            .unwrap();
+        assert_eq!(backend.workspace().unwrap(), original.workspace);
+        controller.run(&command("undo")).unwrap();
+        assert_eq!(backend.workspace().unwrap(), 2);
+        controller.run(&command("undo")).unwrap();
+        assert_eq!(backend.workspace().unwrap(), original.workspace);
         let request = crate::wm::parse::parse("fullscreen this window").unwrap();
         let target = controller.prepare_window(&request).unwrap();
         assert_eq!(target.identity().unwrap().id, original.id);
@@ -474,5 +516,12 @@ mod tests {
             Some(2)
         );
         assert_eq!(parse_workspace("0  - DG: 1000x600"), None);
+        assert_eq!(
+            parse_workspace(
+                "0  * DG: 1000x600
+1  * DG: 1000x600"
+            ),
+            None
+        );
     }
 }

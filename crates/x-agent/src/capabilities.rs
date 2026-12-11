@@ -825,6 +825,24 @@ registry! {
         undo: Undo::Conditional,
         preconditions: "Window backend and supported destination required.",
     };
+    RETURN_WORKSPACE: Action::Window { op: Op::ReturnWorkspace, .. } => Capability {
+        id: "workspace.return",
+        category: "Desktop",
+        title: "Return to the last workspace",
+        description: "Return to the numbered workspace before X's last verified switch.",
+        example: "return to the last workspace",
+        parameters: &[],
+        outputs: &[Output { name: "workspace", kind: OutputKind::SystemState, description: "Verified active workspace" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::SwitchWorkspace)],
+        platforms: LIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Requires a recent verified X switch between numbered workspaces and the same active destination.",
+    };
     MAXIMIZE: Action::Window { op: Op::Maximize, .. } => Capability {
         id: "window.maximize",
         category: "Desktop",
