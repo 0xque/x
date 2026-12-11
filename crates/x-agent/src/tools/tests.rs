@@ -706,3 +706,33 @@ fn loopback_browser_open_is_internal_exact_and_not_model_constructible() {
         "remote planner JSON must not gain loopback browser authority"
     );
 }
+
+#[test]
+fn github_publication_is_registered_but_not_remote_planner_authority() {
+    let action = Action::PublishPullRequest {
+        project: uuid::Uuid::new_v4().to_string(),
+        run: uuid::Uuid::new_v4().to_string(),
+        task: "test".into(),
+        repository: "owner/repo".into(),
+        account: "owner".into(),
+        base: "main".into(),
+        branch: "x/test-deadbeef".into(),
+        commit: "a".repeat(40),
+        title: "Fix tested behavior".into(),
+    }
+    .validate()
+    .unwrap();
+    assert_eq!(action.capability().id, "developer.github.publish_pr");
+    assert_eq!(action.requirements(), &[Requirement::GitHubWrite]);
+    assert!(matches!(
+        action.capability().verification,
+        crate::capabilities::Verification::RemoteReadback
+    ));
+    assert!(
+        parse_reply(
+            r#"{"steps":[{"kind":"publishpullrequest","project":"p","run":"r","task":"t","repository":"owner/repo","account":"owner","base":"main","branch":"x/a","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"x"}]}"#,
+        )
+        .is_err(),
+        "remote planner output must not construct GitHub write actions"
+    );
+}

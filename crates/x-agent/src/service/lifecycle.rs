@@ -255,6 +255,7 @@ pub(super) fn cancel_task_locked(state: &mut State) {
             state.active_graph_stops = None;
             state.pending_tests = None;
             state.pending_integration = None;
+            state.pending_publication = None;
             state.project_command = None;
             state.actions.clear();
             state.guard = None;
@@ -301,6 +302,7 @@ fn finish_locked(
     s.active_graph_stops = None;
     s.pending_tests = None;
     s.pending_integration = None;
+    s.pending_publication = None;
     s.project_command = None;
     set_phase(&mut s, phase);
     audit_best_effort(&mut s, AuditKind::Finished, None);

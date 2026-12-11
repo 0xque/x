@@ -327,6 +327,23 @@ pub enum AgentCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Plan publication of one already committed and tested X-owned artifact.
+    /// This pushes a generated branch and creates a PR only after separate approval.
+    PublishPullRequest {
+        project: String,
+        run_id: String,
+        task_id: String,
+        commit: String,
+        repository: String,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        title: String,
+        #[command(flatten)]
+        output: Output,
+    },
     /// What X can see right now: the focused window and whether text is selected. The
     /// selected text itself is never printed.
     Context {
@@ -654,6 +671,29 @@ pub(super) fn run(command: AgentCommand) -> u8 {
                 run_id,
                 task_id,
                 start_commit,
+            },
+            output,
+        ),
+        AgentCommand::PublishPullRequest {
+            project,
+            run_id,
+            task_id,
+            commit,
+            repository,
+            account,
+            base,
+            title,
+            output,
+        } => (
+            AgentAction::PublishPullRequest {
+                project,
+                run_id,
+                task_id,
+                commit,
+                repository,
+                account,
+                base,
+                title,
             },
             output,
         ),

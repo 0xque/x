@@ -31,6 +31,8 @@ pub enum Permission {
     StartProjectTask,
     /// Apply only one explicitly reviewed clean Git fast-forward.
     IntegrateFastForward,
+    /// Push one generated branch and create one explicitly reviewed pull request.
+    PublishPullRequest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -98,6 +100,7 @@ impl Grants {
             | Permission::RunTests
             | Permission::StartProjectTask
             | Permission::IntegrateFastForward
+            | Permission::PublishPullRequest
             | Permission::UseDesktop => (Duration::from_secs(60), 1),
         };
         if duration.is_zero() || duration > limit.0 || uses == 0 || uses > limit.1 {
@@ -124,7 +127,8 @@ impl Grants {
                 | Permission::QueueProjectTask
                 | Permission::RunTests
                 | Permission::StartProjectTask
-                | Permission::IntegrateFastForward,
+                | Permission::IntegrateFastForward
+                | Permission::PublishPullRequest,
                 Scope::Task {
                     project_id,
                     run_id,

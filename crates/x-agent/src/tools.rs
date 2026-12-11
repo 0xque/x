@@ -192,6 +192,20 @@ pub enum Action {
         project: String,
         task: String,
     },
+    /// Publish one exact tested X-owned artifact as a GitHub pull request.
+    /// Only the explicit local publication service constructs this action.
+    #[serde(skip_deserializing)]
+    PublishPullRequest {
+        project: String,
+        run: String,
+        task: String,
+        repository: String,
+        account: String,
+        base: String,
+        branch: String,
+        commit: String,
+        title: String,
+    },
     /// Operates one app's window by reading its accessibility tree: click, type, navigate,
     /// verify. Always needs the person's scoped permission.
     Computer {
@@ -249,6 +263,7 @@ pub enum Requirement {
     SystemMedia,
     ScopedFiles,
     ProjectProcess,
+    GitHubWrite,
     CodingSession,
 }
 
@@ -289,6 +304,16 @@ impl Action {
             Self::ProjectTaskStop { project, task } => {
                 format!("Stop X-owned task {task} in registered project {project}")
             }
+            Self::PublishPullRequest {
+                repository,
+                base,
+                branch,
+                commit,
+                ..
+            } => format!(
+                "Publish reviewed commit {} to {repository} as {branch} targeting {base}",
+                commit.get(..12).unwrap_or(commit)
+            ),
             Self::Copy { text } => {
                 format!(
                     "Copy {} selected characters to the clipboard",
@@ -382,6 +407,40 @@ impl Action {
                 {
                     return Err("Project task references must be 1-80 printable characters".into());
                 }
+            }
+            Self::PublishPullRequest {
+                project,
+                run,
+                task,
+                repository,
+                account,
+                base,
+                branch,
+                commit,
+                title,
+            } => {
+                if uuid::Uuid::parse_str(project).is_err()
+                    || uuid::Uuid::parse_str(run)
+                        .ok()
+                        .is_none_or(|value| value.is_nil())
+                    || task.is_empty()
+                    || task.len() > 80
+                    || !task
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                {
+                    return Err(
+                        "GitHub publication requires exact project/run/task identities".into(),
+                    );
+                }
+                crate::github_publish::validate_spec(&crate::github_publish::Spec {
+                    repository: repository.clone(),
+                    account: account.clone(),
+                    base: base.clone(),
+                    branch: branch.clone(),
+                    commit: commit.clone(),
+                    title: title.clone(),
+                })?;
             }
             Self::Terminal { directory } | Self::Folder { directory } => {
                 crate::workflows::paths::check(directory, &crate::workflows::paths::home()?)?;
@@ -514,6 +573,9 @@ impl Action {
             Self::ProjectTaskStart { .. } | Self::ProjectTaskStop { .. } => {
                 Err("Configured project tasks run through the reviewed project service".into())
             }
+            Self::PublishPullRequest { .. } => Err(
+                "GitHub publication runs through the explicit reviewed publication service".into(),
+            ),
             Self::Terminal { directory } => {
                 terminal_argv(std::path::Path::new(directory), None, resolve)
             }

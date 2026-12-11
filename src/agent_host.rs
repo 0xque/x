@@ -904,6 +904,28 @@ pub fn handle(action: AgentAction) -> ControlReply {
             Ok(_) => snapshot(0),
             Err(error) => ControlReply::error("refused", error),
         },
+        AgentAction::PublishPullRequest {
+            project,
+            run_id,
+            task_id,
+            commit,
+            repository,
+            account,
+            base,
+            title,
+        } => match svc.plan_publish_pull_request(
+            &project,
+            &run_id,
+            &task_id,
+            &commit,
+            &repository,
+            &account,
+            &base,
+            &title,
+        ) {
+            Ok(_) => snapshot(0),
+            Err(error) => ControlReply::error("refused", error),
+        },
         AgentAction::Context => {
             let engine = svc.context_engine();
             let report = serde_json::json!({

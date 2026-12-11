@@ -311,6 +311,16 @@ credential patterns in the path and title and asks for Work approval. This is
 fetches the page or forwards page contents. Direct tab and screen capture
 still require separately permissioned adapters.
 
+### Reviewed GitHub pull-request publication
+
+A tested coding artifact can be published only through a separate explicit review. X first reopens the owned worktree record and requires the current checkout to be clean, the recorded artifact commit to match exactly, and the recorded fixed-suite test evidence to be passing for that same commit.
+
+The publication review binds the registered project, coding run/node, immutable commit, exact GitHub owner/repository, authenticated account, base branch, generated publication branch and PR title. Approval grants a one-use PublishPullRequest scope. X then rechecks the artifact, test evidence, matching project remote and account immediately before the network write.
+
+Publication uses fixed argv only: a non-force git push of the exact commit to the generated branch, followed by gh pr create. Shells, caller-provided refspecs, force push, merge/admin flags and automatic merge are not part of the capability. After creation, X reads the PR back and verifies that the URL, open state, head commit and base match the reviewed publication.
+
+Cancellation before dispatch revokes the publication. A failed publication is one-shot and cannot be re-approved or silently replayed. If a branch push succeeds but PR creation fails, X reports the partial failure rather than retrying behind the user's back.
+
 ### Owner-configured project tasks
 
 X now has a separate local task registry for developer commands associated with

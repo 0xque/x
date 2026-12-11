@@ -416,6 +416,17 @@ pub enum AgentAction {
         task_id: String,
         start_commit: String,
     },
+    /// Explicit owner-reviewed publication of one tested X-owned artifact.
+    PublishPullRequest {
+        project: String,
+        run_id: String,
+        task_id: String,
+        commit: String,
+        repository: String,
+        account: String,
+        base: String,
+        title: String,
+    },
     /// What X can see right now: the focused window and what is selected (never the text).
     Context,
     /// The words that make speech a command: `list`, `add <word>`, `remove <word>`, `set <word>`.

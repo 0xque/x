@@ -4477,3 +4477,298 @@ fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() 
             .is_none()
     );
 }
+
+#[derive(Default)]
+struct FakeGithubPublisher {
+    calls: Mutex<Vec<(PathBuf, String, crate::github_publish::Spec)>>,
+    fail: bool,
+}
+
+impl crate::github_publish::Publisher for FakeGithubPublisher {
+    fn publish(
+        &self,
+        checkout: &Path,
+        remote: &str,
+        spec: &crate::github_publish::Spec,
+    ) -> Result<crate::github_publish::Published, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((checkout.to_path_buf(), remote.into(), spec.clone()));
+        if self.fail {
+            return Err("fixture GitHub write failed".into());
+        }
+        Ok(crate::github_publish::Published {
+            url: format!("https://github.com/{}/pull/77", spec.repository),
+            number: 77,
+            repository: spec.repository.clone(),
+            branch: spec.branch.clone(),
+            commit: spec.commit.clone(),
+            base: spec.base.clone(),
+            account: spec.account.clone(),
+        })
+    }
+}
+
+fn tested_publishable_artifact_fixture()
+-> (Service, tempfile::TempDir, PathBuf, String, String, String) {
+    use crate::verification::test_runner::Suite;
+    use crate::workflows::dag::{ARTIFACT_VERSION, ArtifactInput, InputProof, Job};
+
+    let (service, directory, repo, mut graph) = graph_workflow_fixture();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"publish-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"publish-fixture\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "pub fn value() -> i32 { 1 }\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=X",
+        "-c",
+        "user.email=x@invalid.test",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=",
+        "commit",
+        "-m",
+        "publish fixture",
+    ]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/owner/repo.git",
+    ]);
+
+    fake_opencode(
+        directory.path(),
+        r#"set -e
+printf 'pub fn value() -> i32 { 2 }\n#[test] fn changed() { assert_eq!(value(), 2); }\n' > src/lib.rs
+git add src/lib.rs
+git -c user.name=X -c user.email=x@invalid.test -c commit.gpgsign=false -c core.hooksPath= commit -m implementation >/dev/null
+echo '{"type":"step_start","sessionID":"ses_publish_fixture","part":{"type":"step-start"}}'"#,
+    );
+
+    let project_id = graph.nodes[0].job.project_id().unwrap().to_owned();
+    graph.version = ARTIFACT_VERSION;
+    graph.nodes.truncate(1);
+    graph.nodes[0].required_commit = true;
+    graph.nodes[0].job = Job::Harness {
+        harness: crate::workflows::dag::HarnessKind::OpenCode,
+        project_id: project_id.clone(),
+        goal: "produce tested artifact".into(),
+    };
+    let mut test = graph.nodes[0].clone();
+    test.id = "test".into();
+    test.required_commit = false;
+    test.job = Job::Test {
+        project_id: project_id.clone(),
+        suite: Suite::CargoWorkspace,
+    };
+    test.inputs = vec![ArtifactInput {
+        node: "inspect".into(),
+        proof: InputProof::Committed,
+    }];
+    graph.nodes.push(test);
+    std::fs::write(
+        directory.path().join("state/workflows/coding-graph.json"),
+        serde_json::to_vec(&graph).unwrap(),
+    )
+    .unwrap();
+
+    let task = service.plan_graph_workflow(&graph.id).unwrap();
+    service.approve(task.id).unwrap();
+    let done = wait_for_within(
+        &service,
+        crate::verification::test_runner::MAX_TEST_TIME + Duration::from_secs(20),
+        |snapshot| !snapshot.phase.is_busy(),
+    );
+    assert_eq!(done.phase, Phase::Completed);
+
+    let claims = service.coding_claims_summary().unwrap();
+    let tested = claims["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["node_id"] == "test")
+        .unwrap();
+    assert_eq!(tested["test_evidence"]["passed"], true);
+    let commit = tested["artifact"]["commit"].as_str().unwrap().to_owned();
+    let run = tested["artifact"]["run_id"].as_str().unwrap().to_owned();
+    (service, directory, repo, project_id, run, commit)
+}
+
+#[test]
+fn pull_request_publication_requires_exact_tested_artifact_and_separate_approval() {
+    let (mut service, _directory, repo, project, run, commit) =
+        tested_publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+
+    let producer = service.coding_worktree_review(&run, "inspect").unwrap();
+    assert!(
+        service
+            .plan_publish_pull_request(
+                &project,
+                &run,
+                "inspect",
+                &producer.current_commit,
+                "owner/repo",
+                "owner",
+                "main",
+                "Unsafe untested publish",
+            )
+            .is_err(),
+        "a committed producer without matching test evidence cannot publish"
+    );
+
+    let review = service.coding_worktree_review(&run, "test").unwrap();
+    assert_eq!(review.current_commit, commit);
+    assert_eq!(review.recorded_artifact.as_deref(), Some(commit.as_str()));
+    assert_eq!(review.test_matches_checkout, Some(true));
+
+    let plan = service
+        .plan_publish_pull_request(
+            &project,
+            &run,
+            "test",
+            &commit,
+            "owner/repo",
+            "owner",
+            "main",
+            "Fix the tested behavior",
+        )
+        .unwrap();
+    assert_eq!(plan.phase, Phase::AwaitingApproval);
+    assert_eq!(publisher.calls.lock().unwrap().len(), 0);
+    assert!(service.approve(plan.id + 1).is_err());
+    assert_eq!(publisher.calls.lock().unwrap().len(), 0);
+
+    service.approve(plan.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed);
+    let calls = publisher.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let (checkout, remote, spec) = &calls[0];
+    assert!(checkout.starts_with(repo.parent().unwrap()));
+    assert_eq!(remote, "origin");
+    assert_eq!(spec.repository, "owner/repo");
+    assert_eq!(spec.account, "owner");
+    assert_eq!(spec.base, "main");
+    assert_eq!(spec.commit, commit);
+    assert_eq!(spec.title, "Fix the tested behavior");
+    assert!(spec.branch.starts_with("x/test-"));
+    assert!(
+        done.task
+            .unwrap()
+            .summary
+            .unwrap()
+            .contains("https://github.com/owner/repo/pull/77")
+    );
+}
+
+#[test]
+fn changed_publishable_checkout_is_refused_after_review_without_network_write() {
+    let (mut service, _directory, _repo, project, run, commit) =
+        tested_publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+
+    let plan = service
+        .plan_publish_pull_request(
+            &project,
+            &run,
+            "test",
+            &commit,
+            "owner/repo",
+            "owner",
+            "main",
+            "Fix the tested behavior",
+        )
+        .unwrap();
+    let review = service.coding_worktree_review(&run, "test").unwrap();
+    std::fs::write(review.path.join("changed-after-review.txt"), "stale\n").unwrap();
+
+    service.approve(plan.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancelled_pull_request_publication_cannot_be_approved_or_replayed() {
+    let (mut service, _directory, _repo, project, run, commit) =
+        tested_publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+
+    let plan = service
+        .plan_publish_pull_request(
+            &project,
+            &run,
+            "test",
+            &commit,
+            "owner/repo",
+            "owner",
+            "main",
+            "Fix the tested behavior",
+        )
+        .unwrap();
+    service.cancel();
+    assert_eq!(service.snapshot(0).phase, Phase::Cancelled);
+    assert!(service.approve(plan.id).is_err());
+    assert!(publisher.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn failed_pull_request_publication_is_one_shot_and_never_replays() {
+    let (mut service, _directory, _repo, project, run, commit) =
+        tested_publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher {
+        calls: Mutex::new(Vec::new()),
+        fail: true,
+    });
+    service.set_github_publisher(publisher.clone());
+
+    let plan = service
+        .plan_publish_pull_request(
+            &project,
+            &run,
+            "test",
+            &commit,
+            "owner/repo",
+            "owner",
+            "main",
+            "Fix the tested behavior",
+        )
+        .unwrap();
+    service.approve(plan.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert_eq!(publisher.calls.lock().unwrap().len(), 1);
+    assert!(service.approve(plan.id).is_err());
+    assert_eq!(publisher.calls.lock().unwrap().len(), 1);
+}
