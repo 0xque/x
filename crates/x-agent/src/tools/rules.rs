@@ -34,8 +34,6 @@ fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     })
 }
 
-/// Strict local phrase matching: a screenshot may contain private pixels,
-/// so a sentence merely mentioning screenshots must never trigger capture.
 fn recent_file_request(text: &str) -> Option<Action> {
     let lower = text.trim().to_ascii_lowercase();
     let action = match lower.as_str() {

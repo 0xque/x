@@ -1184,6 +1184,7 @@ fn strip_with(utterance: &str, wake_words: &[String]) -> String {
     clean.to_string()
 }
 
+/// Strict phrase matching prevents screenshot mentions from triggering capture.
 fn screenshot_request(utterance: &str) -> Option<Action> {
     let text = utterance.trim().to_ascii_lowercase();
     let mode = match text.as_str() {
