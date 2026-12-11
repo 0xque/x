@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -323,19 +323,42 @@ impl Store {
         }
         let lock = open_file(&self.directory.join(LOCK), true)
             .map_err(|error| format!("Cannot open timer lock: {error}"))?;
-        lock.try_lock().map_err(|_| "Timer storage is busy")?;
-        let before = self.read()?;
-        let mut data = before.clone();
-        let now = now_ms()?;
-        data.mark_due(now);
-        let value = edit(&mut data, now)?;
-        stop.check()?;
-        if data != before {
-            self.write(&data, stop)?;
-            if self.read()? != data {
-                return Err("Could not verify the saved timer state".into());
+        let started = Instant::now();
+        loop {
+            stop.check()?;
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock)
+                    if started.elapsed() < Duration::from_millis(250) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err("Timer storage is busy".into()),
+                Err(fs::TryLockError::Error(error)) => {
+                    return Err(format!("Cannot lock timer storage: {error}"));
+                }
             }
         }
+        let result: Result<T, String> = (|| {
+            let before = self.read()?;
+            let mut data = before.clone();
+            let now = now_ms()?;
+            data.mark_due(now);
+            let value = edit(&mut data, now)?;
+            stop.check()?;
+            if data != before {
+                self.write(&data, stop)?;
+                if self.read()? != data {
+                    return Err("Could not verify the saved timer state".into());
+                }
+            }
+            Ok(value)
+        })();
+        // Release before returning even if a concurrently spawned child briefly
+        // inherits the close-on-exec descriptor.
+        let unlocked = lock.unlock();
+        let value = result?;
+        unlocked.map_err(|error| format!("Cannot unlock timer storage: {error}"))?;
         Ok(value)
     }
 
