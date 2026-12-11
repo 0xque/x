@@ -376,6 +376,9 @@ impl Action {
                         Some(ws) => format!("Switch to {}", destination(ws)),
                         None => "Switch workspace (destination missing)".to_string(),
                     },
+                    crate::wm::Op::ReturnWorkspace => {
+                        "Return to the last workspace X switched from".to_string()
+                    }
                     crate::wm::Op::Maximize => format!("Maximize {who}"),
                     crate::wm::Op::Unmaximize => format!("Unmaximize {who}"),
                     crate::wm::Op::Fullscreen => format!("Enter fullscreen for {who}"),
@@ -502,6 +505,11 @@ impl Action {
                 // A name or role such as "browser", matched only against open windows.
                 if target.app.chars().count() > 64 || target.app.chars().any(char::is_control) {
                     return Err("That window name is not valid".into());
+                }
+                if *op == crate::wm::Op::ReturnWorkspace
+                    && (*target != crate::wm::Target::default() || ws.is_some())
+                {
+                    return Err("Workspace return uses the last verified switch".into());
                 }
                 if matches!(op, crate::wm::Op::Move | crate::wm::Op::Workspace) {
                     match ws {

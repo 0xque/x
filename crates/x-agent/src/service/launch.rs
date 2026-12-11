@@ -95,6 +95,7 @@ impl Launcher for RealLauncher {
             crate::wm::Op::List
                 | crate::wm::Op::Keys
                 | crate::wm::Op::Workspace
+                | crate::wm::Op::ReturnWorkspace
                 | crate::wm::Op::Undo
         ) {
             return Ok(None);

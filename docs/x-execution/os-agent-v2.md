@@ -407,6 +407,16 @@ and X11/Openbox. Service and adapter fixtures cover ambiguous approval, stale
 identity, unsupported states and an ineffective command. Installed desktop
 acceptance remains open.
 
+### Verified workspace return
+
+`workspace.return` uses the latest recent, verified X switch between numbered
+workspaces. Return and workspace undo check that its destination is still
+active before dispatch and verify the newly active number afterward. The
+Sway/i3 adapter rejects duplicate workspace numbers for navigation. X11
+rejects destinations outside the current desktop list. The hosted Sway and
+X11/Openbox smoke tests exercise this path. Installed desktop acceptance
+remains open.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

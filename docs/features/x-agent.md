@@ -261,6 +261,15 @@ On Sway and i3, X declines global fullscreen changes and refuses to replace
 another fullscreen container on the workspace. The command catalog shows
 whether your backend advertises fullscreen.
 
+### Return to the last workspace
+
+In Actions mode, say “return to the last workspace” after X verifies a switch
+between numbered workspaces. X can return while the destination of that switch
+is still active and the switch is in its recent undo history. “Undo that” also
+checks the active workspace before reversing a switch. X verifies the new
+active number before reporting either action complete. “Previous workspace”
+continues to select the preceding workspace number.
+
 ### Read battery status on Linux
 
 Say “battery status” in Actions mode. X reads each present system battery's

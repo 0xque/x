@@ -131,6 +131,11 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
         | "list windows"
         | "list my windows"
         | "what windows are open" => return req(Op::List, Target::default(), None),
+        "return to the last workspace"
+        | "return to last workspace"
+        | "go back to the last workspace" => {
+            return req(Op::ReturnWorkspace, Target::default(), None);
+        }
         "next workspace"
         | "go to the next workspace"
         | "switch to the next workspace"

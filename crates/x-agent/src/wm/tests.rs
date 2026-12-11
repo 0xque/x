@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) mod contract;
 mod targets;
+mod workspaces;
 
 #[derive(Default)]
 struct World {
@@ -555,7 +556,7 @@ fn live_hyprland() {
     assert_eq!(me(&c).unwrap().place, start.place);
 
     let previous_workspace = c.backend.workspace().unwrap();
-    c.switch(workspace).unwrap();
+    c.switch(previous_workspace, workspace).unwrap();
     assert_eq!(c.backend.workspace().unwrap(), workspace);
     ask(&mut c, "undo").unwrap();
     assert_eq!(c.backend.workspace().unwrap(), previous_workspace);
@@ -627,6 +628,22 @@ fn live_sway() {
         own_window(&controller).unwrap().workspace,
         original.workspace
     );
+    let switch = p("switch to workspace 2").unwrap();
+    assert!(controller.run(&switch).unwrap().undoable);
+    assert_eq!(controller.backend.workspace().unwrap(), 2);
+    ask(&mut controller, "return to the last workspace").unwrap();
+    assert_eq!(controller.backend.workspace().unwrap(), original.workspace);
+    ask(&mut controller, "undo").unwrap();
+    assert_eq!(controller.backend.workspace().unwrap(), 2);
+    controller
+        .backend
+        .run(&Cmd::Workspace(original.workspace))
+        .unwrap();
+    assert!(matches!(
+        ask(&mut controller, "undo"),
+        Err(WmError::StaleUndo(_))
+    ));
+    assert_eq!(controller.backend.workspace().unwrap(), original.workspace);
     let maximized = controller.run(&request(Op::Maximize, None)).unwrap();
     assert!(maximized.undoable);
     assert!(own_window(&controller).unwrap().maximized);

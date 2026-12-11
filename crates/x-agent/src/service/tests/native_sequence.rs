@@ -8,6 +8,7 @@ struct World {
     windows: Vec<WinInfo>,
     focused: Option<String>,
     commands: Vec<Cmd>,
+    workspace: i64,
     dispatched: Vec<String>,
 }
 
@@ -20,7 +21,13 @@ impl Backend for Native {
     }
 
     fn caps(&self) -> Vec<Cap> {
-        vec![Cap::List, Cap::Focus, Cap::MoveToWorkspace, Cap::Close]
+        vec![
+            Cap::List,
+            Cap::Focus,
+            Cap::MoveToWorkspace,
+            Cap::SwitchWorkspace,
+            Cap::Close,
+        ]
     }
 
     fn windows(&self) -> Result<Vec<WinInfo>, WmError> {
@@ -32,13 +39,14 @@ impl Backend for Native {
     }
 
     fn workspace(&self) -> Result<i64, WmError> {
-        Ok(1)
+        Ok(self.0.lock().unwrap().workspace)
     }
 
     fn run(&self, command: &Cmd) -> Result<(), WmError> {
         let mut world = self.0.lock().unwrap();
         world.commands.push(command.clone());
         match command {
+            Cmd::Workspace(n) => world.workspace = *n,
             Cmd::Focus(id) => world.focused = Some(id.clone()),
             Cmd::Close(id) => world.windows.retain(|window| &window.id != id),
             Cmd::Move { win, to } => {
@@ -71,7 +79,11 @@ impl Launcher for NativeLauncher {
     fn prepare_window(&self, request: &wm::Request) -> Result<Option<WindowTarget>, String> {
         if matches!(
             request.op,
-            wm::Op::List | wm::Op::Keys | wm::Op::Workspace | wm::Op::Undo
+            wm::Op::List
+                | wm::Op::Keys
+                | wm::Op::Workspace
+                | wm::Op::ReturnWorkspace
+                | wm::Op::Undo
         ) {
             return Ok(None);
         }
@@ -140,6 +152,7 @@ fn native_rig() -> (Service, Arc<NativeLauncher>) {
         ],
         focused: Some("editor".into()),
         commands: vec![],
+        workspace: 1,
         dispatched: vec![],
     })));
     let launcher = Arc::new(NativeLauncher {
@@ -160,6 +173,59 @@ fn untouched(launcher: &NativeLauncher) {
     let world = launcher.native.0.lock().unwrap();
     assert!(world.commands.is_empty());
     assert!(world.dispatched.is_empty());
+}
+
+#[test]
+fn spoken_workspace_return_uses_a_verified_standalone_switch() {
+    let (service, launcher) = native_rig();
+    let run = |text| {
+        let task = service.plan_spoken(text, Mode::Actions).unwrap();
+        assert_eq!(task.phase, Phase::AwaitingApproval);
+        service.approve(task.id).unwrap();
+        wait_for(&service, |state| !state.phase.is_busy())
+    };
+
+    assert!(
+        service
+            .preview_ambient_command("return to the last workspace")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        service
+            .plan_spoken(
+                "switch to workspace 2 then return to the last workspace",
+                Mode::Actions
+            )
+            .is_err()
+    );
+    untouched(&launcher);
+
+    assert_eq!(
+        run("switch to workspace 3").action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    let return_task = service
+        .plan_spoken("return to the last workspace", Mode::Actions)
+        .unwrap();
+    assert_eq!(return_task.phase, Phase::AwaitingApproval);
+    assert_eq!(
+        launcher.native.0.lock().unwrap().commands,
+        [Cmd::Workspace(3)]
+    );
+    service.approve(return_task.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |state| !state.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    {
+        let state = launcher.native.0.lock().unwrap();
+        assert_eq!(state.workspace, 1);
+        assert_eq!(state.commands, [Cmd::Workspace(3), Cmd::Workspace(1)]);
+    }
+    launcher.native.0.lock().unwrap().workspace = 2;
+    assert_eq!(run("return to the last workspace").phase, Phase::Failed);
+    assert_eq!(launcher.native.0.lock().unwrap().commands.len(), 2);
 }
 
 #[test]
