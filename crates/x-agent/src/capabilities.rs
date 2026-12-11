@@ -1232,7 +1232,7 @@ registry! {
         id: "reminder.schedule",
         title: "Schedule local reminder",
         description: "Keep a one-shot reminder at an explicitly dated and offset time.",
-        example: "schedule a reminder named tea at YYYY-MM-DD HH:MM +HH:MM",
+        example: "schedule a reminder named tea at 2027-01-20 18:30 +05:30",
         parameters: REMINDER_SCHEDULE_PARAMETERS,
         ..LOCAL_SCHEDULE_WRITE
     };
@@ -1240,7 +1240,7 @@ registry! {
         id: "reminder.reschedule",
         title: "Reschedule exact local reminder",
         description: "Review the old and new times, then move the same pending reminder.",
-        example: "reschedule reminder tea to YYYY-MM-DD HH:MM +HH:MM",
+        example: "reschedule reminder tea to 2027-01-20 19:00 +05:30",
         parameters: REMINDER_SCHEDULE_PARAMETERS,
         ..LOCAL_SCHEDULE_WRITE
     };
