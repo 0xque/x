@@ -458,6 +458,23 @@ whole write. Receipts that elapsed after review stay unseen. Old receipts
 reported through the activity feed enter the inbox as unseen. The bounded
 store can reclaim seen receipts to make room for a new timer.
 
+### Scheduled local reminders
+
+`reminder.schedule`, `reminder.reschedule` and `reminder.cancel` require an
+explicitly approved local Actions request. Creation and rescheduling accept
+an exact date and numeric UTC offset, at most 366 days ahead. Approved
+mutations recheck the deadline under the lock. Rescheduling and cancellation
+pin the pending reminder ID, name and deadline, and refuse a changed or
+already due target.
+
+The reminder store shares the timer store's bounds and atomic write/readback
+mechanism and uses separate owner-private state and lock files. The native
+lifecycle watcher records due reminders and emits a local count when X is
+enabled. `reminder.list`, `reminder.inbox`, `reminder.mark_seen` and the
+direct `hex agent reminder-inbox` read and acknowledge durable receipts
+through the same reviewed-cohort semantics as timers. Reminder expiry stays
+inside X. Installed desktop and physical input acceptance remain open.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

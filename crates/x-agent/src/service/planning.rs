@@ -258,10 +258,10 @@ impl Service {
         }
         if tools::is_timer_request(text) {
             if mode != Mode::Actions {
-                return Err("Use Actions mode to manage local timers".into());
+                return Err("Use Actions mode to manage local timers and reminders".into());
             }
             let actions = tools::plan_rules(text).ok_or(
-                "Use one local action: start a timer named tea for 5 minutes, list timers, or cancel timer tea",
+                "Use one local timer or reminder action. For example: start a timer named tea for 5 minutes, or schedule a reminder named tea at YYYY-MM-DD HH:MM +HH:MM",
             )?;
             return self.plan_task(
                 text,

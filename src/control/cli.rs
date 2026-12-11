@@ -1906,7 +1906,7 @@ mod tests {
         assert!(Args::try_parse_from(["hex", "agent", "talkback"]).is_err());
     }
     #[test]
-    fn timer_inbox_cli_is_a_direct_read_without_a_task_id() {
+    fn local_inbox_cli_commands_are_direct_reads_without_a_task_id() {
         use clap::Parser;
 
         #[derive(Parser)]
@@ -1924,12 +1924,22 @@ mod tests {
         ));
         let wire = serde_json::to_value(AgentAction::TimerInbox).unwrap();
         assert_eq!(wire, serde_json::json!({"action": "timer-inbox"}));
+        let parsed = Args::try_parse_from(["hex", "agent", "reminder-inbox", "--json"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::ReminderInbox { .. },
+            }
+        ));
+        let wire = serde_json::to_value(AgentAction::ReminderInbox).unwrap();
+        assert_eq!(wire, serde_json::json!({"action": "reminder-inbox"}));
     }
 
     #[test]
-    fn timer_inbox_cli_status_shows_names_only_for_the_pending_review() {
+    fn local_inbox_cli_status_shows_names_only_for_the_pending_review() {
         let mut snapshot = serde_json::json!({
             "unseen_timer_notices": 2,
+            "unseen_reminder_notices": 1,
             "task": {"id": 4, "steps": [{
                 "status": "pending",
                 "request": {"capability": "timer.mark_seen"},
@@ -1940,9 +1950,15 @@ mod tests {
         let review = human::human_agent(&snapshot);
         assert!(review.contains("Unseen elapsed timers (2)"));
         assert!(review.contains("hex agent timer-inbox"));
+        assert!(review.contains("Unseen due reminders (1)"));
+        assert!(review.contains("hex agent reminder-inbox"));
         assert!(review.contains("    fixture tea\n    fixture bread\n"));
         snapshot["task"]["steps"][0]["status"] = serde_json::json!("done");
         assert!(!human::human_agent(&snapshot).contains("fixture tea"));
+        snapshot["task"]["steps"][0]["status"] = serde_json::json!("pending");
+        snapshot["task"]["steps"][0]["request"]["capability"] =
+            serde_json::json!("reminder.mark_seen");
+        assert!(human::human_agent(&snapshot).contains("fixture tea"));
     }
 
     #[test]

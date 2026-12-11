@@ -320,6 +320,29 @@ timers seen” and approve the reviewed batch. Timers that elapse after review
 stay unseen. Seen receipts remain visible in recent history until the
 bounded store needs room. Timer names appear only in X and its local CLI.
 
+### Schedule local reminders
+
+In Actions mode, say or enter `schedule a reminder named Tea at 2027-01-20 18:30 +05:30`
+and approve the name and time. Use a future date within 366 days, a 24-hour
+clock, and a signed UTC offset for that date. Seconds are optional. The
+same commands work with `hex agent say` and `hex agent approve <task-id>`.
+X saves the exact instant and lists saved reminder times in UTC.
+
+- `list reminders` shows scheduled reminders and recent history.
+- `reschedule reminder Tea to 2027-01-20 19:00 +05:30` reviews the current
+  and new times. `cancel reminder Tea` reviews the exact scheduled item.
+  Approve the review to save the change.
+- `list due reminders` in Actions or `hex agent reminder-inbox` reads the
+  unseen due inbox. The direct CLI read works while another task runs.
+  `hex agent status` shows the unseen count.
+- `mark due reminders seen` reviews and acknowledges the current due batch.
+  A reminder that becomes due after that review stays unseen.
+
+Reminders are one-shot and remain available after restart. Due reminders
+produce a count in X activity. X keeps the names in its local reminder
+store and inbox. The reminder watcher sends no desktop popup or external
+message when a reminder becomes due.
+
 ### Register a project
 
 ```sh

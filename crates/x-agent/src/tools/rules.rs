@@ -39,27 +39,59 @@ const TIMER_INBOX: &[&str] = &[
     "show timer inbox",
 ];
 const TIMER_SEEN: &[&str] = &["mark elapsed timers seen"];
+const REMINDER_SCHEDULE: &[&str] = &["schedule a reminder named", "schedule reminder named"];
+const REMINDER_RESCHEDULE: &[&str] = &["reschedule reminder", "reschedule the reminder"];
+const REMINDER_CANCEL: &[&str] = &["cancel reminder", "cancel the reminder"];
+const REMINDER_LIST: &[&str] = &["list reminders", "show reminders"];
+const REMINDER_INBOX: &[&str] = &[
+    "list due reminders",
+    "show due reminders",
+    "show reminder inbox",
+];
+const REMINDER_SEEN: &[&str] = &["mark due reminders seen"];
 
 pub(crate) fn is_timer_request(utterance: &str) -> bool {
     let content = strip_wake_word(utterance);
+    let prefixes = || {
+        [
+            "start a timer",
+            "start timer",
+            "set a timer",
+            "set timer",
+            "schedule a reminder",
+            "schedule reminder",
+            "set a reminder",
+            "set reminder",
+            "remind me",
+        ]
+        .into_iter()
+        .chain(TIMER_CANCEL.iter().copied())
+        .chain(TIMER_LIST.iter().copied())
+        .chain(TIMER_INBOX.iter().copied())
+        .chain(TIMER_SEEN.iter().copied())
+        .chain(REMINDER_CANCEL.iter().copied())
+        .chain(REMINDER_RESCHEDULE.iter().copied())
+        .chain(REMINDER_LIST.iter().copied())
+        .chain(REMINDER_INBOX.iter().copied())
+        .chain(REMINDER_SEEN.iter().copied())
+    };
     let matches = |text: &str| {
         let lower = sequence::imperative(text).to_ascii_lowercase();
-        ["start a timer", "start timer", "set a timer", "set timer"]
-            .iter()
-            .chain(TIMER_CANCEL)
-            .chain(TIMER_LIST)
-            .chain(TIMER_INBOX)
-            .chain(TIMER_SEEN)
-            .any(|prefix| {
-                lower == *prefix
-                    || lower.strip_prefix(prefix).is_some_and(|rest| {
-                        rest.starts_with(' ') || matches!(rest, "." | "!" | "?")
-                    })
-            })
+        prefixes().any(|prefix| {
+            lower == prefix
+                || lower
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(' ') || matches!(rest, "." | "!" | "?"))
+        })
     };
     matches(&content)
-        || sequence::decision_steps(&content)
-            .is_some_and(|clauses| clauses.iter().any(|clause| matches(clause)))
+        || sequence::decision_steps(&content).map_or_else(
+            || {
+                let lower = content.to_ascii_lowercase();
+                prefixes().any(|prefix| lower.contains(prefix))
+            },
+            |clauses| clauses.iter().any(|clause| matches(clause)),
+        )
 }
 
 fn timer_request(text: &str) -> Option<Action> {
@@ -73,23 +105,36 @@ fn timer_request(text: &str) -> Option<Action> {
             .unwrap_or(input);
         input.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let command = if TIMER_LIST
-        .iter()
-        .any(|word| text.eq_ignore_ascii_case(word))
-    {
-        Command::List
-    } else if TIMER_INBOX
-        .iter()
-        .any(|word| text.eq_ignore_ascii_case(word))
-    {
-        Command::Inbox
-    } else if TIMER_SEEN
-        .iter()
-        .any(|word| text.eq_ignore_ascii_case(word))
-    {
-        Command::MarkSeen
+    let reads = [
+        (TIMER_LIST, Command::List),
+        (TIMER_INBOX, Command::Inbox),
+        (TIMER_SEEN, Command::MarkSeen),
+        (REMINDER_LIST, Command::ListReminders),
+        (REMINDER_INBOX, Command::ReminderInbox),
+        (REMINDER_SEEN, Command::MarkRemindersSeen),
+    ];
+    let command = if let Some((_, command)) = reads.into_iter().find(|(phrases, _)| {
+        phrases
+            .iter()
+            .any(|phrase| text.eq_ignore_ascii_case(phrase))
+    }) {
+        command
     } else if let Some(who) = strip_prefix_ci(text, TIMER_CANCEL) {
         Command::Cancel { name: name(who) }
+    } else if let Some(who) = strip_prefix_ci(text, REMINDER_CANCEL) {
+        Command::CancelReminder { name: name(who) }
+    } else if let Some(rest) = strip_prefix_ci(text, REMINDER_SCHEDULE) {
+        let (label, when) = split_reminder_time(rest, " at ")?;
+        Command::Schedule {
+            name: name(label),
+            when,
+        }
+    } else if let Some(rest) = strip_prefix_ci(text, REMINDER_RESCHEDULE) {
+        let (label, when) = split_reminder_time(rest, " to ")?;
+        Command::Reschedule {
+            name: name(label),
+            when,
+        }
     } else {
         let rest = strip_prefix_ci(text, TIMER_START)?;
         let lower = rest.to_ascii_lowercase();
@@ -111,6 +156,17 @@ fn timer_request(text: &str) -> Option<Action> {
         }
     };
     Action::Timer { command }.validate().ok()
+}
+
+fn split_reminder_time<'a>(value: &'a str, marker: &str) -> Option<(&'a str, String)> {
+    let split = sequence::last_unquoted_match(&value.to_ascii_lowercase(), marker)?;
+    Some((
+        &value[..split],
+        value[split + marker.len()..]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    ))
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
