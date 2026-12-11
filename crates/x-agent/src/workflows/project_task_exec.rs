@@ -303,7 +303,6 @@ impl Drop for ProjectTaskExecutor {
 mod tests {
     use super::*;
     use std::fs;
-    use std::net::TcpListener;
     use std::time::Duration;
 
     fn fixture() -> (
@@ -320,25 +319,14 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let projects = Registry::new(support.clone(), home.clone());
         let project = projects.register("Demo", root.to_str().unwrap()).unwrap().0;
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = crate::project_processes::test_readiness_port();
         let tasks = TaskRegistry::new(support.clone(), home.clone());
         tasks
             .set(
                 &project.id.to_string(),
                 "dev",
                 "Development server",
-                vec![
-                    "python3".into(),
-                    "-m".into(),
-                    "http.server".into(),
-                    port.to_string(),
-                    "--bind".into(),
-                    "127.0.0.1".into(),
-                ],
+                crate::project_processes::test_sleep_argv(),
                 Some(&format!("http://127.0.0.1:{port}/")),
             )
             .unwrap();
