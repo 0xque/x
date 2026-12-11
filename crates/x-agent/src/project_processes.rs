@@ -464,7 +464,11 @@ pub(crate) fn test_readiness_port() -> u16 {
 
 #[cfg(all(test, unix))]
 pub(crate) fn test_sleep_argv() -> Vec<String> {
-    vec!["sleep".into(), "30".into()]
+    vec![
+        "python3".into(),
+        "-c".into(),
+        "import time; time.sleep(30)".into(),
+    ]
 }
 
 #[cfg(all(test, unix))]
