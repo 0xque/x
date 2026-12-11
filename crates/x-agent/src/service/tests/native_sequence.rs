@@ -26,6 +26,7 @@ impl Backend for Native {
             Cap::Focus,
             Cap::MoveToWorkspace,
             Cap::SwitchWorkspace,
+            Cap::Floating,
             Cap::Close,
         ]
     }
@@ -48,6 +49,14 @@ impl Backend for Native {
         match command {
             Cmd::Workspace(n) => world.workspace = *n,
             Cmd::Focus(id) => world.focused = Some(id.clone()),
+            Cmd::Floating { win, on, .. } => {
+                world
+                    .windows
+                    .iter_mut()
+                    .find(|w| w.id == win.id)
+                    .unwrap()
+                    .floating = Some(*on);
+            }
             Cmd::Close(id) => world.windows.retain(|window| &window.id != id),
             Cmd::Move { win, to } => {
                 let window = world
@@ -140,6 +149,7 @@ fn window(id: &str, pid: u32, class: &str) -> WinInfo {
         minimized: false,
         maximized: false,
         fullscreen: None,
+        floating: Some(false),
         recent: u32::MAX,
     }
 }
@@ -173,6 +183,42 @@ fn untouched(launcher: &NativeLauncher) {
     let world = launcher.native.0.lock().unwrap();
     assert!(world.commands.is_empty());
     assert!(world.dispatched.is_empty());
+}
+
+#[test]
+fn spoken_floating_stays_bound_and_requires_manual_review_with_trust_enabled() {
+    let (service, launcher) = native_rig();
+    service.set_trust_actions(true);
+    assert!(
+        service
+            .preview_ambient_command("float this window")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        service
+            .plan_spoken("focus firefox then float firefox", Mode::Actions)
+            .is_err()
+    );
+    let task = service
+        .plan_spoken("float this window", Mode::Actions)
+        .unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    service.approve_if_automatic(task.id).unwrap();
+    assert_eq!(service.snapshot(0).phase, Phase::AwaitingApproval);
+    untouched(&launcher);
+
+    launcher.native.0.lock().unwrap().focused = Some("browser".into());
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |state| !state.phase.is_busy());
+    assert_eq!(done.action_outcome, Some(ActionCompletion::Confirmed));
+    let state = launcher.native.0.lock().unwrap();
+    assert_eq!(state.windows[0].floating, Some(false));
+    assert_eq!(state.windows[1].floating, Some(true));
+    assert!(
+        matches!(state.commands.as_slice(), [Cmd::Floating { win, workspace: 1, on: true }]
+        if win.id == "editor" && win.pid == 20 && win.class == "code")
+    );
 }
 
 #[test]

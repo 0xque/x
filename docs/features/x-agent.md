@@ -261,6 +261,15 @@ On Sway and i3, X declines global fullscreen changes and refuses to replace
 another fullscreen container on the workspace. The command catalog shows
 whether your backend advertises fullscreen.
 
+### Float or tile a window on Sway
+
+Say “float this window” or “tile Firefox” in Actions mode. Review the exact
+window before approving. X checks that the window and its reviewed mode
+still match, then verifies the change in the compositor. Fullscreen, sticky,
+grouped floating, and unnumbered or scratchpad windows are outside this
+operation. Use the other command to switch modes again. Sway chooses the
+placement when it changes the layout.
+
 ### Return to the last workspace
 
 In Actions mode, say “return to the last workspace” after X verifies a switch

@@ -158,6 +158,8 @@ fn matches_imperative(command: &str, action: &Action) -> bool {
     for (prefixes, expected) in [
         (&["fullscreen ", "enter fullscreen "][..], Op::Fullscreen),
         (&["exit fullscreen "][..], Op::ExitFullscreen),
+        (&["float "][..], Op::Float),
+        (&["tile "][..], Op::Tile),
         (
             &[
                 "get rid of ",
@@ -239,6 +241,8 @@ fn supported_clause(text: &str) -> bool {
             "shut ",
             "hide ",
             "tuck ",
+            "float ",
+            "tile ",
             "minimize ",
             "maximize ",
             "unmaximize ",
@@ -493,6 +497,8 @@ pub(super) fn window_offers(text: &str, entries: &[crate::wm::apps::Entry]) -> V
         ("exit fullscreen ", Op::ExitFullscreen),
         ("exit ", Op::Close),
         ("shut ", Op::Close),
+        ("float ", Op::Float),
+        ("tile ", Op::Tile),
         ("hide ", Op::Minimize),
         ("tuck ", Op::Minimize),
         ("minimize ", Op::Minimize),

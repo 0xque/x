@@ -195,6 +195,8 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
         return req(Op::Minimize, target(who, entries)?, None);
     }
     for (verb, op) in [
+        ("float", Op::Float),
+        ("tile", Op::Tile),
         ("minimize", Op::Minimize),
         ("hide", Op::Minimize),
         ("maximize", Op::Maximize),

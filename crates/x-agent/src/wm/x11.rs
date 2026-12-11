@@ -96,6 +96,7 @@ fn parse_windows(text: &str) -> Vec<WinInfo> {
                 minimized: false,
                 maximized: false,
                 fullscreen: None,
+                floating: None,
                 recent: u32::MAX,
             })
         })
@@ -249,6 +250,9 @@ impl Backend for X11 {
                     "remove,maximized_vert,maximized_horz"
                 },
             ]),
+            Cmd::Floating { .. } => Err(WmError::Unsupported(
+                "This adapter cannot change window floating mode".into(),
+            )),
             Cmd::Fullscreen { win, workspace, on } => {
                 let id = window_id(&win.id)?;
                 let listing = output("wmctrl", &["-l", "-G", "-x", "-p"])?;

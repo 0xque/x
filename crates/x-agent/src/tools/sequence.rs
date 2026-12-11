@@ -94,6 +94,8 @@ pub(crate) fn split_steps(text: &str) -> Option<Vec<String>> {
             "focus ",
             "move ",
             "maximize ",
+            "float ",
+            "tile ",
             "fullscreen ",
             "enter fullscreen ",
             "exit fullscreen ",

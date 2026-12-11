@@ -417,6 +417,15 @@ rejects destinations outside the current desktop list. The hosted Sway and
 X11/Openbox smoke tests exercise this path. Installed desktop acceptance
 remains open.
 
+### Verified window floating mode
+
+`window.float` and `window.tile` require standalone approval and an exact
+window in Sway. X rechecks identity, reviewed state and workspace, and uses
+explicit native enable or disable. Readback verifies the selected window's
+new mode and workspace. The other command can change the mode again. Layout
+placement follows the compositor. Other adapters report these operations as
+unsupported, and headless Sway coverage uses an owned fixture window.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through
