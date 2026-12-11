@@ -506,11 +506,13 @@ impl Service {
                                     | Op::ExitFullscreen
                                     | Op::Float
                                     | Op::Tile
+                                    | Op::Center
+                                    | Op::Resize { .. }
                                     | Op::Minimize
                                     | Op::Close
                             );
-                            if compound && matches!(op, Op::Undo | Op::ReturnWorkspace | Op::Float | Op::Tile) {
-                                return Err("Undo, workspace return and floating-mode changes need their own reviewed commands".into());
+                            if compound && matches!(op, Op::Undo | Op::ReturnWorkspace | Op::Float | Op::Tile | Op::Center | Op::Resize { .. }) {
+                                return Err("Undo, workspace return and floating-window changes need their own reviewed commands".into());
                             }
                             if compound && needs_window && unobserved_window {
                                 return Err("A preceding launch or computer action has no verified window result. Use a saved workflow or issue the window command after it finishes. Nothing was run.".into());

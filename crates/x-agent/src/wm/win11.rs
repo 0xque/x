@@ -163,6 +163,7 @@ fn inspect(window: Hwnd) -> Option<WinInfo> {
         maximized,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: u32::MAX,
     })
 }
@@ -268,8 +269,8 @@ impl Backend for Win11 {
                 unsafe { ShowWindow(window, SW_MINIMIZE) };
                 Ok(())
             }
-            Cmd::Floating { .. } => Err(WmError::Unsupported(
-                "This adapter cannot change window floating mode".into(),
+            Cmd::Floating { .. } | Cmd::Geometry { .. } => Err(WmError::Unsupported(
+                "This adapter cannot change floating-window mode or geometry".into(),
             )),
             Cmd::Fullscreen { .. } => Err(WmError::Unsupported(
                 "Ordinary window fullscreen is unavailable on this adapter".into(),

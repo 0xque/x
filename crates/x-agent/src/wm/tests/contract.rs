@@ -1,7 +1,7 @@
 use super::super::report::{SelectionFailure, report_for};
 use super::*;
 
-const OPERATIONS: [(Cap, &str); 9] = [
+const OPERATIONS: [(Cap, &str); 10] = [
     (Cap::List, "list windows"),
     (Cap::Focus, "focus terminal"),
     (Cap::SwitchWorkspace, "switch to workspace 3"),
@@ -9,6 +9,7 @@ const OPERATIONS: [(Cap, &str); 9] = [
     (Cap::Maximize, "maximize this"),
     (Cap::Fullscreen, "fullscreen this"),
     (Cap::Floating, "float this"),
+    (Cap::Geometry, "center this"),
     (Cap::Minimize, "minimize this"),
     (Cap::Close, "close this"),
 ];
@@ -92,6 +93,9 @@ fn assert_profile(backend: &dyn Backend, unsupported: &[Cap]) {
     for (cap, phrase) in OPERATIONS {
         let (mut controller, fake) = setup();
         fake.0.lock().unwrap().caps = actual.clone();
+        if cap == Cap::Geometry {
+            geometry::make_floating(&mut fake.0.lock().unwrap().wins[0]);
+        }
         assert_selected_report(
             &report_for(Ok(&fake)),
             &actual,
@@ -134,8 +138,11 @@ fn unsupported_focus_cannot_restore_a_minimized_window() {
 #[cfg(not(windows))]
 #[test]
 fn unix_backends_share_the_controller_contract() {
-    assert_profile(&hypr::Hypr, &[Cap::Fullscreen, Cap::Floating]);
-    assert_profile(&kde::Kde, &[Cap::Fullscreen, Cap::Floating]);
+    assert_profile(
+        &hypr::Hypr,
+        &[Cap::Fullscreen, Cap::Floating, Cap::Geometry],
+    );
+    assert_profile(&kde::Kde, &[Cap::Fullscreen, Cap::Floating, Cap::Geometry]);
     assert_profile(
         &i3::I3 {
             bin: "swaymsg",
@@ -148,9 +155,9 @@ fn unix_backends_share_the_controller_contract() {
             bin: "i3-msg",
             label: "i3",
         },
-        &[Cap::Minimize, Cap::Floating],
+        &[Cap::Minimize, Cap::Floating, Cap::Geometry],
     );
-    let mut unsupported = vec![Cap::Floating];
+    let mut unsupported = vec![Cap::Floating, Cap::Geometry];
     if crate::tools::which("xdotool").is_none() {
         unsupported.push(Cap::Minimize);
     }
@@ -170,6 +177,7 @@ fn windows_shares_the_controller_contract() {
             Cap::MoveToWorkspace,
             Cap::Fullscreen,
             Cap::Floating,
+            Cap::Geometry,
         ],
     );
 }

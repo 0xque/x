@@ -84,6 +84,7 @@ output_result(JSON.stringify({
             maximized: Number(w.maximizeMode) === 3,
             fullscreen: None,
             floating: None,
+            geometry: None,
             recent: Math.max(0, stack.length - 1 - stack.indexOf(w))
         };
     }),
@@ -120,6 +121,7 @@ fn parse_window(row: &Value) -> Option<WinInfo> {
         maximized: row.get("maximized")?.as_bool()?,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: u32::try_from(row.get("recent")?.as_u64()?).unwrap_or(u32::MAX),
     })
 }
@@ -160,9 +162,9 @@ fn request(cmd: &Cmd) -> Result<String, WmError> {
         Cmd::Workspace(_) => return Err(WmError::Unsupported("Desktop must be 1-10".into())),
         Cmd::Maximize { win, on } => (select(win)?, format!("target.setMaximize({}, {});", on, on)),
         Cmd::Minimize { win } => (select(win)?, "target.minimized = true;".to_string()),
-        Cmd::Floating { .. } => {
+        Cmd::Floating { .. } | Cmd::Geometry { .. } => {
             return Err(WmError::Unsupported(
-                "This adapter cannot change window floating mode".into(),
+                "This adapter cannot change floating-window mode or geometry".into(),
             ));
         }
         Cmd::Fullscreen { .. } => {

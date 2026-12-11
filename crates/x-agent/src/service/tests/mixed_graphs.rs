@@ -250,6 +250,7 @@ fn changed_reviewed_window_fails_without_input_and_only_blocks_its_descendants()
         maximized: false,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: 0,
     };
     host.w.lock().unwrap().wins.push(existing);

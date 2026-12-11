@@ -22,6 +22,7 @@ fn win(id: &str, class: &str, ws: i64) -> WinInfo {
         maximized: false,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: u32::MAX,
     }
 }

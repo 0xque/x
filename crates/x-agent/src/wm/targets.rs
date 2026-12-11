@@ -132,6 +132,7 @@ impl Controller {
             Op::Maximize | Op::Unmaximize => Cap::Maximize,
             Op::Fullscreen | Op::ExitFullscreen => Cap::Fullscreen,
             Op::Float | Op::Tile => Cap::Floating,
+            Op::Center | Op::Resize { .. } => Cap::Geometry,
             Op::Minimize => Cap::Minimize,
             Op::Close => Cap::Close,
             _ => {
@@ -162,6 +163,9 @@ impl Controller {
         match result {
             Ok(window) => {
                 stable(&window)?;
+                if matches!(request.op, Op::Center | Op::Resize { .. }) {
+                    window.floating_geometry()?;
+                }
                 if matches!(request.op, Op::Float | Op::Tile)
                     && (window.floating.is_none()
                         || window.minimized

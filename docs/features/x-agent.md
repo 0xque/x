@@ -270,6 +270,15 @@ grouped floating, and unnumbered or scratchpad windows are outside this
 operation. Use the other command to switch modes again. Sway chooses the
 placement when it changes the layout.
 
+### Center or resize a floating window on Sway
+
+In Actions mode, say “center this window” or “resize Firefox to 800 by 600”.
+Review the exact window before approving. The window must be floating, visible
+and entirely inside its numbered workspace. Sizes are logical pixels. X keeps
+a resized window at its current corner where it fits and shifts it inward when
+needed. “Undo that” restores the previous position and size if the window,
+workspace and resulting geometry still match.
+
 ### Return to the last workspace
 
 In Actions mode, say “return to the last workspace” after X verifies a switch

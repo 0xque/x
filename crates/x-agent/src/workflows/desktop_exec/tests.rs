@@ -206,6 +206,7 @@ fn desktop_node_passes_its_own_stop_through_the_final_native_adapter() {
         maximized: false,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: 0,
     }));
     let cfg = Config {

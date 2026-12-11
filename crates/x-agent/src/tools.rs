@@ -385,6 +385,10 @@ impl Action {
                     crate::wm::Op::ExitFullscreen => format!("Exit fullscreen for {who}"),
                     crate::wm::Op::Float => format!("Float {who}"),
                     crate::wm::Op::Tile => format!("Tile {who}"),
+                    crate::wm::Op::Center => format!("Center {who}"),
+                    crate::wm::Op::Resize { width, height } => {
+                        format!("Resize {who} to {width} × {height}")
+                    }
                     crate::wm::Op::Minimize => format!("Minimize {who}"),
                     crate::wm::Op::Close => format!("Close {who}"),
                     crate::wm::Op::List => "List open windows".to_string(),
@@ -507,6 +511,16 @@ impl Action {
                 // A name or role such as "browser", matched only against open windows.
                 if target.app.chars().count() > 64 || target.app.chars().any(char::is_control) {
                     return Err("That window name is not valid".into());
+                }
+                if matches!(op, crate::wm::Op::Center | crate::wm::Op::Resize { .. })
+                    && ws.is_some()
+                {
+                    return Err("Window geometry stays on the original workspace".into());
+                }
+                if let crate::wm::Op::Resize { width, height } = op
+                    && !crate::wm::size_supported(*width, *height)
+                {
+                    return Err("Width must be 160–8192 and height 120–8192 logical pixels".into());
                 }
                 if *op == crate::wm::Op::ReturnWorkspace
                     && (*target != crate::wm::Target::default() || ws.is_some())

@@ -4,6 +4,9 @@
 //! become commands: backends only ever receive ids that came from their own window list.
 
 pub mod apps;
+mod geometry;
+pub(crate) use geometry::size_supported;
+pub use geometry::{Geometry, Rect};
 #[cfg(not(windows))]
 mod hypr;
 #[cfg(not(windows))]
@@ -66,6 +69,7 @@ pub struct WinInfo {
     pub fullscreen: Option<bool>,
     /// Known mode for a native window that can safely change layers.
     pub floating: Option<bool>,
+    pub geometry: Option<Geometry>,
     /// 0 is the window used most recently, larger is older; `u32::MAX` when unknown.
     pub recent: u32,
 }
@@ -98,6 +102,7 @@ pub enum Cap {
     Maximize,
     Fullscreen,
     Floating,
+    Geometry,
     Minimize,
     Close,
 }
@@ -125,6 +130,12 @@ pub enum Cmd {
         workspace: i64,
         on: bool,
     },
+    Geometry {
+        win: crate::context::WindowRef,
+        workspace: i64,
+        before: Geometry,
+        to: Rect,
+    },
     Minimize {
         win: String,
     },
@@ -140,6 +151,7 @@ impl Cmd {
             Self::Maximize { .. } => Cap::Maximize,
             Self::Fullscreen { .. } => Cap::Fullscreen,
             Self::Floating { .. } => Cap::Floating,
+            Self::Geometry { .. } => Cap::Geometry,
             Self::Minimize { .. } => Cap::Minimize,
             Self::Close(_) => Cap::Close,
         }
@@ -241,6 +253,11 @@ pub enum Op {
     ExitFullscreen,
     Float,
     Tile,
+    Center,
+    Resize {
+        width: u16,
+        height: u16,
+    },
     Minimize,
     Close,
     List,
@@ -358,6 +375,7 @@ enum Undo {
     Move(WinInfo),
     Maximize(WinInfo),
     Fullscreen(WinInfo, bool),
+    Geometry(WinInfo, Rect),
     Minimize(WinInfo),
 }
 
@@ -369,6 +387,7 @@ impl Undo {
             | Self::Move(w)
             | Self::Maximize(w)
             | Self::Fullscreen(w, _)
+            | Self::Geometry(w, _)
             | Self::Minimize(w) => Some(w),
         }
     }
@@ -575,6 +594,15 @@ impl Controller {
                     }
                     self.set_floating(&win, req.op == Op::Float)
                 }
+                Op::Center | Op::Resize { .. } => {
+                    let win = match prepared {
+                        Some(target) => {
+                            self.prepared_window(target, &all, focused.as_ref(), false)?
+                        }
+                        None => self.resolve(&req.target, &all, focused.as_ref(), false)?,
+                    };
+                    self.change_geometry(&req.op, &win, prepared)
+                }
                 Op::Minimize => {
                     let win = match prepared {
                         Some(target) => {
@@ -660,6 +688,7 @@ impl Controller {
                 self.set_fullscreen(&win, pending.request.op == Op::Fullscreen)
             }
             Op::Float | Op::Tile => self.set_floating(&win, pending.request.op == Op::Float),
+            Op::Center | Op::Resize { .. } => self.change_geometry(&pending.request.op, &win, None),
             Op::Minimize => self.minimize(&win),
             Op::Close => self.close(&win),
             _ => Err(WmError::Unsupported(
@@ -1156,6 +1185,9 @@ impl Controller {
                 }
                 self.apply_fullscreen(&current, !on)?;
                 format!("Restored fullscreen state for {}", label(&old))
+            }
+            (Undo::Geometry(old, post_rect), Some(current)) => {
+                self.restore_geometry(&old, &current, post_rect)?
             }
             (Undo::Minimize(old), Some(_)) => {
                 self.backend.restore_minimized(&old)?;
