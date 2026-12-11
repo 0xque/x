@@ -156,6 +156,12 @@ fn timer_intents_are_private_standalone_and_never_deserialized_as_model_actions(
     }
     assert!(
         service
+            .plan("start a timer named My Label for 5 minutes", Mode::Work)
+            .unwrap_err()
+            .contains("Use Actions mode")
+    );
+    assert!(
+        service
             .preview_ambient_command("list timers")
             .unwrap()
             .is_none()

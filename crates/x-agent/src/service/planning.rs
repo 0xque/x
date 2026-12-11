@@ -256,7 +256,10 @@ impl Service {
         {
             return result;
         }
-        if mode == Mode::Actions && tools::is_timer_request(text) {
+        if tools::is_timer_request(text) {
+            if mode != Mode::Actions {
+                return Err("Use Actions mode to manage local timers".into());
+            }
             let actions = tools::plan_rules(text).ok_or(
                 "Use one local action: start a timer named tea for 5 minutes, list timers, or cancel timer tea",
             )?;
