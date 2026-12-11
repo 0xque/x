@@ -32,6 +32,9 @@ pub(super) fn build_with(
     if let Some(actions) = rules(&content) {
         return validated(actions).map(Proposals::Rules);
     }
+    if tools::is_named_download_request(&content) {
+        return Err("Named download requests must use one exact local filename".into());
+    }
     let parts = tools::sequence::decision_steps(&content)
         .ok_or("The command contains an incomplete quoted payload. Nothing was run.")?;
     if parts.len() == 1 {

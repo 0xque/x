@@ -408,6 +408,17 @@ fn run_action(
                 Err(error) => StepResult::failed(error),
             }
         }
+        StepAction::FindNamedDownload { name } => {
+            let result =
+                crate::recent_files::find_named_download(name, &cfg.home).and_then(|file| {
+                    file.describe_download(&cfg.home)
+                        .map(|description| (description, file))
+                });
+            match result {
+                Ok((description, file)) => StepResult::done(description, vec![]).with_file(file),
+                Err(error) => StepResult::failed(error),
+            }
+        }
         StepAction::FindRecentFile { extension, period } => {
             let query = crate::recent_files::Query {
                 root: crate::recent_files::Root::Downloads,
@@ -606,6 +617,9 @@ pub fn preflight(wf: &Workflow, host: &dyn Host, cfg: &Config) -> Vec<String> {
                     .validate()
                     .map(drop),
                 );
+            }
+            StepAction::FindNamedDownload { name } => {
+                need(crate::recent_files::validate_download_name(name))
             }
             StepAction::OpenFoundFile { .. } => {}
             StepAction::OpenProjectTaskEndpoint { .. } => {}

@@ -140,7 +140,8 @@ impl Service {
 
     /// True when this request would go to the model (the rules do not know it).
     pub fn needs_model(&self, text: &str) -> bool {
-        if developer_journey::parse(text).is_some()
+        if tools::is_named_download_request(text)
+            || developer_journey::parse(text).is_some()
             || mixed_proposal::recognizes(text)
             || project_commands::parse(text).is_some()
             || session_targets::spoken_target(text).is_some()
@@ -253,6 +254,20 @@ impl Service {
             && let Some(result) = self.answer_current_window_reference(text)
         {
             return result;
+        }
+        if mode == Mode::Actions && tools::is_named_download_request(text) {
+            let actions = tools::plan_rules(text);
+            let Some(actions @ [Action::FindNamedDownload { .. }]) = actions.as_deref() else {
+                return Err(
+                    "Use one local request: find downloaded file named \"filename\"".into(),
+                );
+            };
+            let graph = spoken_graph::compile(text, actions)?
+                .ok_or("Could not prepare the Downloads review")?;
+            if let Some(route) = voice_route {
+                route.check()?;
+            }
+            return self.plan_graph_review(graph, None, None);
         }
         if mode == Mode::Actions
             && let Some(query) = developer_journey::parse(text)

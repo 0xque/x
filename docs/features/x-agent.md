@@ -1384,6 +1384,15 @@ These filesystem actions are local-only parser actions and are excluded from
 remote planner deserialization. The choice-only Decider therefore cannot invent
 a path, extension, time range or filesystem operation.
 
+### Find an exact downloaded filename
+
+Say `find downloaded file named "Trip report.txt"` in Actions mode.
+X prepares a local review and searches the ordinary Downloads directory
+and up to two nested levels. It requires one exact name, reports its
+relative location and size, and reads no file contents. Hidden paths,
+symlinks, executables and duplicate names are excluded or refused.
+Invalid names and compound requests stay in the local route.
+
 ## X Quick (local action search)
 
 The Agent pane's **Quick** tab searches the existing approved app registry,

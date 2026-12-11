@@ -1041,6 +1041,24 @@ registry! {
         undo: Undo::None,
         preconditions: "Workflow path scope and a supported file manager are required.",
     };
+    FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
+        id: "files.find_named_download",
+        category: "Files",
+        title: "Find a downloaded file by name",
+        description: "Find exactly one ordinary file by its complete name in Downloads and report its local metadata.",
+        example: "find downloaded file named \"report.pdf\"",
+        parameters: &[Parameter { name: "name", kind: ParameterKind::Text, description: "One exact quoted filename without a directory" }],
+        outputs: &[Output { name: "file", kind: OutputKind::LocalFile, description: "Verified scoped local file identity and metadata" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::ScopedFiles],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::Observation,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 10,
+        undo: Undo::None,
+        preconditions: "Reviewed local graph, ordinary Downloads directory and exactly one matching nonexecutable file.",
+    };
     FIND_RECENT_FILE: Action::FindRecentFile { .. } => Capability {
         id: "files.find_recent",
         category: "Files",
