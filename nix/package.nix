@@ -89,6 +89,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../resources
       ../assets
       ../packaging
+      # X Quick embeds these help sources with include_str! at compile time.
+      ../docs/cli.md
+      ../docs/features/transcript-cli.md
+      ../docs/features/vocabulary.md
+      ../docs/features/x-agent.md
       ../macos/HexMicrophoneDriver/Info.plist
       # Built in: a 2.3.1 install moves itself into this installer's layout.
       ../.github/release/install-linux.sh
