@@ -201,8 +201,10 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-015 | Reviewed GitHub pull-request publication | Implemented and merged in [#256](https://github.com/0xque/x/pull/256) | `github_publish.rs`, `github_publish/transport.rs`, `service/publication.rs` | Tested-artifact approval, stale identity, isolated HTTPS transport, exact remote readback, Stop and one-shot failure regressions | Tested head `60364718f690b88e258d5a4a9256d100b274853b`, merge `b45f84eb0d21d2adaaecbe82cfa337786f8a812c`. Live fixture publication still pending. |
 | V2-016 | Exact-head hosted CI inspection | Implemented and merged in [#257](https://github.com/0xque/x/pull/257) | `github_read.rs`, `developer.github.inspect_ci`, native `github-ci` CLI | Exact identity refusal, conservative check classification and remote-planner denial | Tested head `cf0a19f2d752746b940ddb7cafd757f2ac9748a9`, merge `1500383c7cd76bcadf020d38e2e3aa031d5592d9`. CI metadata is a point-in-time observation. |
 | V2-017 | Reviewed spoken coding-to-PR journey | Implemented and merged in [#258](https://github.com/0xque/x/pull/258) | `service/developer_journey.rs`, `project_tasks.rs`, existing artifact DAG and separate review from V2-015 | Real Git and Cargo artifact fixture with fake provider/publisher, separate approvals, stale configuration, Stop and failed test cases | Tested head `d9c6e50bd3604f5ec3adac8aa8974ca249620f64`, merge `184cf4e23f1995c0549ca1d5b6844e386a17f6a6`. Installed voice, live provider and real publication are unverified. |
-| V2-018 | CI readback within the spoken developer journey | Implemented on `feat/x-spoken-pr-ci-readback` | V2-015–017, `github_read.rs`, `service/publication.rs` | Spoken service entry point with real Git/Cargo fixtures covers the second approval, exact published identity, pending checks, stale head and Stop. The reader requests only identity and check metadata. | Repository fixture for a full live spoken publication still pending. |
-| V2-019 | Local Decider comparison and separate fixture acceptance | Implemented on `feat/x-local-decider-benchmark` | `decision/benchmark.rs`, `examples/decider_fixtures.rs`, `scripts/decider-bench.py`, `scripts/decider-fixture-acceptance.py` | Fixed synthetic transcripts and application catalog, shared typed shortlist and DAG projection, readback through inert desktop fixtures | Cloud: 836 library tests and one corpus test passed. Rules and MiniLM passed the separate eligible fixture gate. [CPU pilot and native instructions](decider-local-evaluation.md). Laptop, installed voice and Kev runtime acceptance remain pending. |
+| V2-018 | CI readback within the spoken developer journey | Implemented and merged in [#259](https://github.com/0xque/x/pull/259) | V2-015–017, `github_read.rs`, `service/publication.rs` | Spoken service entry point with real Git/Cargo fixtures covers the second approval, exact published identity, pending checks, stale head and Stop. The reader requests only identity and check metadata. | Tested head `eec9819fd822375a2fb7fbedf9fefe3c36ad61ee`, merge `20dc8461725bb28b96a77fda458d8e4473cb9d5c`. Full live spoken publication still pending. |
+| V2-019 | Local Decider comparison and separate fixture acceptance | Published for verification in [#260](https://github.com/0xque/x/pull/260) | `decision/benchmark.rs`, `examples/decider_fixtures.rs`, `scripts/decider-bench.py`, `scripts/decider-fixture-acceptance.py` | Fixed synthetic transcripts and application catalog, shared typed shortlist and DAG projection, readback through inert desktop fixtures | Cloud: 836 library tests and one corpus test passed. Rules and MiniLM passed the separate eligible fixture gate. Tested tree at PR head `c96c9295be480846cd4a175a07490d44cebdb44f`. [CPU pilot and native instructions](decider-local-evaluation.md). Laptop, installed voice and Kev runtime acceptance remain pending. |
+| V2-020 | Verified window unmaximize | Published for verification in [#261](https://github.com/0xque/x/pull/261) | `wm/mod.rs`, `wm/targets.rs`, `service/planning.rs` and `window.unmaximize` | Exact identity and readback, stale undo and no-op fixtures. 838 library tests and one corpus test passed locally. | Tested tree at PR head `55fe9e75b08ce27b01549ab5912536a23c7768a8`. Hosted smoke and installed Hyprland acceptance remain separate. |
+| V2-021 | Restore the code-shape gate | Implemented on `chore/x-restore-code-shape-gate` | `tools/rules.rs` from V2-019 and `src/control/cli/snippets.rs` | Existing code-shape gate passed. Isolated snippet command fixture verified stdin, JSON listing, confirmation and owner-only storage. | Full Hex compile on the PR remains pending. |
 
 ## Reproducible checks and evidence
 
@@ -376,6 +378,14 @@ Regression coverage includes a focus change after review, a compositor that
 acknowledges without changing state and a window moved after the change. The
 Sway smoke extends its real disposable window journey with unmaximize and
 undo. Installed Hyprland acceptance remains pending.
+
+### Code-shape gate recovery
+
+V2-019 separated deterministic command rules from the action registry to take
+the synthetic application catalog as an input. The offline snippet command
+parser and handler now live in `src/control/cli/snippets.rs`. Together these
+changes clear both remaining 1,500-line code-shape failures using the existing
+thresholds.
 
 ## Remaining roadmap and completion gates
 
