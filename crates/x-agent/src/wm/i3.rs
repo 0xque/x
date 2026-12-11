@@ -74,7 +74,8 @@ fn collect(
     } else {
         ws
     };
-    let floating = if matches!(node["type"].as_str(), Some("con" | "floating_con"))
+    let kind = node["type"].as_str();
+    let floating = if matches!(kind, Some("con" | "floating_con"))
         && (node["fullscreen_mode"].as_i64() != Some(0) || node["sticky"] == true)
     {
         None
@@ -91,7 +92,7 @@ fn collect(
         .and_then(|value| u32::try_from(value).ok())
         .filter(|pid| *pid != 0);
     if let (Some(class), Some(id), Some(pid)) = (class, node["id"].as_i64(), pid)
-        && node["type"] == "con"
+        && (kind == Some("con") || kind == Some("floating_con") && ws > 0)
         && node["nodes"].as_array().is_none_or(|n| n.is_empty())
     {
         if node["focused"] == true {
@@ -364,10 +365,10 @@ mod tests {
         };
         let tree = serde_json::json!({
             "type": "workspace", "num": 1,
-            "nodes": [window(1, 0, false), window(2, 1, false), window(3, 0, true)],
+            "nodes": [window("con", 1, 0, false), window("con", 2, 1, false), window("con", 3, 0, true)],
             "floating_nodes": [
-                window(4, 0, false),
-                {"type": "con", "id": 5, "fullscreen_mode": 0, "nodes": [window(6, 0, false)]}
+                window("floating_con", 4, 0, false),
+                {"type": "floating_con", "id": 5, "fullscreen_mode": 0, "nodes": [window("con", 6, 0, false)]}
             ]
         });
         let mut windows = Vec::new();
@@ -385,6 +386,12 @@ mod tests {
                 ("6", None)
             ]
         );
+        let hidden = serde_json::json!({
+            "type": "workspace", "num": -1, "floating_nodes": [window("floating_con", 8, 0, false)]
+        });
+        windows.clear();
+        collect(&hidden, 0, Some(false), &mut windows, &mut None);
+        assert!(windows.is_empty());
     }
 
     #[test]

@@ -699,7 +699,14 @@ fn live_sway() {
     for (spoken, floating) in [("float this window", true), ("tile this window", false)] {
         let request = p(spoken).unwrap();
         let target = controller.prepare_window(&request).unwrap();
-        let result = controller.run_with_target(&request, Some(&target)).unwrap();
+        let result = controller
+            .run_with_target(&request, Some(&target))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{spoken}: {error}; window readback: {:?}",
+                    own_window(&controller)
+                )
+            });
         assert_eq!(result.effect, Effect::Confirmed);
         assert!(!result.undoable);
         let window = own_window(&controller).unwrap();
