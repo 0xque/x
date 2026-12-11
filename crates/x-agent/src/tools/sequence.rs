@@ -77,7 +77,7 @@ pub(crate) fn literal(text: &str) -> Option<&str> {
     None
 }
 
-pub(super) fn split_steps(text: &str) -> Option<Vec<String>> {
+pub(crate) fn split_steps(text: &str) -> Option<Vec<String>> {
     split_with(text, |_, after| {
         [
             "open ",

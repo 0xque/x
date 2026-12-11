@@ -345,6 +345,26 @@ impl Service {
                 return Err(tools::NOT_A_COMMAND.into());
             }
         }
+        if mode == Mode::Actions
+            && let Some(actions) = preset.as_deref()
+            && let Some(graph) = spoken_graph::compile(text, actions)?
+        {
+            if let Some(route) = voice_route {
+                route.check()?;
+            }
+            // Dropping the model guard clears the in-flight Decider cancellation
+            // slot before graph review becomes the foreground task.
+            drop(model_plan);
+            let task = self.plan_graph_review(graph, None, None)?;
+            self.emit(
+                "timing",
+                &format!(
+                    "phase=plan_graph elapsed_ms={}",
+                    planning_started.elapsed().as_millis()
+                ),
+            );
+            return Ok(task);
+        }
         let options = PlanOptions {
             origin,
             source,
