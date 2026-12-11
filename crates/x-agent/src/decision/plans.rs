@@ -29,6 +29,9 @@ pub(super) fn build_with(
     if content.is_empty() {
         return Err("No supported X action could be extracted. Nothing was run.".into());
     }
+    if tools::is_timer_request(&content) {
+        return Err("Timers are handled only by the local Actions service".into());
+    }
     if let Some(actions) = rules(&content) {
         return validated(actions).map(Proposals::Rules);
     }

@@ -126,13 +126,18 @@ impl LocalApi {
     /// Start the one app-owned local API and publish its discovery document.
     pub fn start(events: EventLog, options: LocalApiOptions) -> Result<Self> {
         let instance = crate::desktop::instance::acquire("local-api")?;
-        Self::start_bound(
+        let controls_app = options.control.is_some();
+        let api = Self::start_bound(
             Some(crate::app_paths::local_api_discovery_file()?),
             Arc::new(current_health),
             events,
             options,
             Some(instance),
-        )
+        )?;
+        if controls_app {
+            crate::agent_host::resume_saved_timers();
+        }
+        Ok(api)
     }
 
     /// Start the running Linux or Windows app's local API. Hex runs on

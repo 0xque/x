@@ -478,6 +478,12 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
                 .ok_or("X does not understand that phrase as a built-in action")?;
             if actions
                 .iter()
+                .any(|action| matches!(action, tools::Action::Timer { .. }))
+            {
+                return Err("Timer operations need a direct local Actions command".into());
+            }
+            if actions
+                .iter()
                 .any(|action| matches!(action, tools::Action::Type { .. }))
             {
                 return Err(

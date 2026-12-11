@@ -25,6 +25,76 @@ pub(crate) fn is_named_download_request(utterance: &str) -> bool {
         )
 }
 
+const TIMER_START: &[&str] = &[
+    "start a timer named",
+    "start timer named",
+    "set a timer named",
+    "set timer named",
+];
+const TIMER_CANCEL: &[&str] = &["cancel timer", "cancel the timer"];
+const TIMER_LIST: &[&str] = &["list timers", "show timers"];
+
+pub(crate) fn is_timer_request(utterance: &str) -> bool {
+    let content = strip_wake_word(utterance);
+    let matches = |text: &str| {
+        let lower = sequence::imperative(text).to_ascii_lowercase();
+        ["start a timer", "start timer", "set a timer", "set timer"]
+            .iter()
+            .chain(TIMER_CANCEL)
+            .chain(TIMER_LIST)
+            .any(|prefix| {
+                lower == *prefix
+                    || lower.strip_prefix(prefix).is_some_and(|rest| {
+                        rest.starts_with(' ') || matches!(rest, "." | "!" | "?")
+                    })
+            })
+    };
+    matches(&content)
+        || sequence::decision_steps(&content)
+            .is_some_and(|clauses| clauses.iter().any(|clause| matches(clause)))
+}
+
+fn timer_request(text: &str) -> Option<Action> {
+    use crate::timers::Command;
+    let text = sequence::imperative(text);
+    let name = |input: &str| {
+        let input = input.trim();
+        let input = input
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(input);
+        input.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let command = if TIMER_LIST
+        .iter()
+        .any(|word| text.eq_ignore_ascii_case(word))
+    {
+        Command::List
+    } else if let Some(who) = strip_prefix_ci(text, TIMER_CANCEL) {
+        Command::Cancel { name: name(who) }
+    } else {
+        let rest = strip_prefix_ci(text, TIMER_START)?;
+        let lower = rest.to_ascii_lowercase();
+        let split = lower.rfind(" for ")?;
+        let mut duration = lower[split + 5..].split_whitespace();
+        let number: u32 = duration.next()?.parse().ok()?;
+        let factor = match duration.next()? {
+            "second" | "seconds" => 1,
+            "minute" | "minutes" => 60,
+            "hour" | "hours" => 3600,
+            _ => return None,
+        };
+        if duration.next().is_some() {
+            return None;
+        }
+        Command::Start {
+            name: name(&rest[..split]),
+            seconds: number.checked_mul(factor)?,
+        }
+    };
+    Action::Timer { command }.validate().ok()
+}
+
 fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     let lower = s.to_ascii_lowercase();
     prefixes.iter().find_map(|p| {
@@ -217,6 +287,13 @@ pub(crate) fn plan_rules_in(utterance: &str, entries: &[apps::Entry]) -> Option<
     let content = strip_wake_word(utterance);
     if content.is_empty() || content.chars().count() > MAX_TRANSCRIPT {
         return None;
+    }
+    if is_timer_request(&content) {
+        if sequence::decision_steps(&content)?.len() != 1 {
+            return None;
+        }
+        return timer_request(content.trim().trim_end_matches(['?', '.', '!', ' ']))
+            .map(|action| vec![action]);
     }
     if let Some(one) = parse_one(&content, entries) {
         return Some(one);

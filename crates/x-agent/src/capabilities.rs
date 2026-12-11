@@ -341,6 +341,10 @@ impl Capability {
                         },
                     }
                 }
+                Requirement::LocalTimers => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason: "an active X service with owner-local timer storage is required".into(),
+                },
                 Requirement::ProjectProcess => {
                     #[cfg(target_os = "linux")]
                     let state = AvailabilityState::NeedsRuntime;
@@ -1166,6 +1170,60 @@ registry! {
         timeout_secs: 15,
         undo: Undo::None,
         preconditions: "Workflow path scope and a supported file manager are required.",
+    };
+    START_TIMER: Action::Timer { command: crate::timers::Command::Start { .. } } => Capability {
+        id: "timer.start",
+        category: "Productivity",
+        title: "Start named timer",
+        description: "Start named timer using owner-local X storage.",
+        example: "start a timer named tea for 5 minutes",
+        parameters: &[Parameter { name: "name", kind: ParameterKind::Text, description: "Local timer name" }, Parameter { name: "duration", kind: ParameterKind::TimePeriod, description: "1 second to 24 hours" }],
+        outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::LocalTimers],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::OwnedFileWrite,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "An active X service with configured owner-local timer storage.",
+    };
+    LIST_TIMERS: Action::Timer { command: crate::timers::Command::List } => Capability {
+        id: "timer.list",
+        category: "Productivity",
+        title: "List local timers",
+        description: "List local timers using owner-local X storage.",
+        example: "list timers",
+        parameters: &[],
+        outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::LocalTimers],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::Observation,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "An active X service with configured owner-local timer storage.",
+    };
+    CANCEL_TIMER: Action::Timer { command: crate::timers::Command::Cancel { .. } } => Capability {
+        id: "timer.cancel",
+        category: "Productivity",
+        title: "Cancel named timer",
+        description: "Cancel named timer using owner-local X storage.",
+        example: "cancel timer tea",
+        parameters: &[Parameter { name: "name", kind: ParameterKind::Text, description: "Exact running timer name" }],
+        outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::LocalTimers],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::OwnedFileWrite,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "An active X service with configured owner-local timer storage.",
     };
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",

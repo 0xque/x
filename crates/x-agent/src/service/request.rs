@@ -25,6 +25,7 @@ pub(super) struct ActionRequest {
     pub(super) metadata: RequestMetadata,
     pub(super) action: Action,
     pub(super) close_target: Option<CloseTarget>,
+    pub(super) timer_target: Option<uuid::Uuid>,
     pub(super) reference_expires: Option<std::time::Instant>,
 }
 
@@ -51,6 +52,7 @@ impl ActionRequest {
                 std::time::Instant::now() + crate::context::references::WINDOW_REFERENCE_TTL
             }),
             close_target,
+            timer_target: None,
         }
     }
 
