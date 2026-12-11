@@ -114,6 +114,33 @@ pub enum StepAction {
 }
 
 impl StepAction {
+    /// Registered executable capabilities this workflow step composes.
+    /// Internal wait/binding mechanics resolve to the observation capability
+    /// they rely on; they never become a second executable registry.
+    pub fn capability_ids(&self) -> Vec<&'static str> {
+        match self {
+            Self::OpenApp { .. } => vec!["app.open"],
+            Self::OpenDirectory { .. } => vec!["workflow.folder"],
+            Self::OpenTerminal { .. } => vec!["workflow.terminal"],
+            Self::OpenUrl { .. } => vec!["browser.open_url"],
+            Self::FocusWindow { .. } => vec!["window.focus"],
+            Self::SwitchWorkspace { .. } => vec!["workspace.switch"],
+            Self::MoveWindow { .. } => vec!["window.move"],
+            Self::WaitForWindow { .. } => vec!["window.list"],
+            Self::CloseOpenedWindow { .. } => vec!["window.close"],
+            Self::TypeText { .. } => vec!["input.type"],
+            Self::RunAction { phrase } => tools::plan_rules(phrase)
+                .map(|actions| {
+                    actions
+                        .iter()
+                        .map(|action| action.capability().id)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Self::OpencodeTask { .. } => vec!["developer.session"],
+        }
+    }
+
     pub fn describe(&self) -> String {
         let at = |w: &Option<u8>| w.map_or(String::new(), |n| format!(" on workspace {n}"));
         match self {
@@ -342,7 +369,7 @@ fn check_text(label: &str, text: &str) -> Result<(), String> {
 }
 
 pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), String> {
-    match action {
+    let result = match action {
         StepAction::OpenApp { app, workspace } => {
             check_app(app)?;
             workspace.map_or(Ok(()), check_workspace)
@@ -408,6 +435,77 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
         StepAction::OpencodeTask { goal, directory } => {
             check_text("The goal", goal)?;
             paths::check(directory, home).map(drop)
+        }
+    };
+    result?;
+    let capability_ids = action.capability_ids();
+    if capability_ids.is_empty()
+        || capability_ids
+            .iter()
+            .any(|id| crate::capabilities::by_id(id).is_none())
+    {
+        return Err("The workflow step is not backed by the executable capability registry".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod capability_registry_tests {
+    use super::*;
+
+    #[test]
+    fn every_workflow_step_family_resolves_to_registered_capabilities() {
+        let actions = [
+            StepAction::OpenApp {
+                app: "firefox".into(),
+                workspace: None,
+            },
+            StepAction::OpenDirectory {
+                directory: "/tmp/example".into(),
+            },
+            StepAction::OpenTerminal {
+                directory: "/tmp/example".into(),
+                workspace: None,
+            },
+            StepAction::OpenUrl {
+                url: "https://example.org".into(),
+            },
+            StepAction::FocusWindow {
+                app: "firefox".into(),
+                pick: None,
+            },
+            StepAction::SwitchWorkspace { workspace: 2 },
+            StepAction::MoveWindow {
+                app: "firefox".into(),
+                workspace: 3,
+                pick: None,
+            },
+            StepAction::WaitForWindow {
+                app: "firefox".into(),
+            },
+            StepAction::CloseOpenedWindow {
+                opened_by: "open".into(),
+            },
+            StepAction::TypeText {
+                opened_by: "editor".into(),
+                text: "hello".into(),
+            },
+            StepAction::RunAction {
+                phrase: "mute audio".into(),
+            },
+            StepAction::OpencodeTask {
+                goal: "inspect tests".into(),
+                directory: "/tmp/example".into(),
+            },
+        ];
+        for action in actions {
+            let ids = action.capability_ids();
+            assert!(!ids.is_empty(), "{action:?}");
+            assert!(
+                ids.iter()
+                    .all(|id| crate::capabilities::by_id(id).is_some()),
+                "{action:?}: {ids:?}"
+            );
         }
     }
 }

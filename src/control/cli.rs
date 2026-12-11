@@ -1777,4 +1777,28 @@ mod tests {
         let older: StatusReport = serde_json::from_value(json).unwrap();
         assert!(older.labs.is_empty());
     }
+    #[test]
+    fn agent_capability_catalog_is_local_read_only_and_talkback_is_retired() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        let parsed =
+            Args::try_parse_from(["hex", "agent", "capabilities", "--json", "browser", "tab"])
+                .unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::Capabilities {
+                    json: true,
+                    ref query,
+                }
+            } if query == &["browser".to_string(), "tab".to_string()]
+        ));
+        assert!(Args::try_parse_from(["hex", "agent", "talkback"]).is_err());
+    }
 }

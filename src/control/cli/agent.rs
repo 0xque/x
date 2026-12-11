@@ -15,11 +15,14 @@ pub enum AgentKeyCommand {
 
 #[derive(Subcommand, Debug)]
 pub enum AgentCommand {
-    /// Experimental Gemini Live push-to-talk in this terminal.
-    Talkback {
-        /// Override the Gemini Live model ID for this invocation.
-        #[arg(long, default_value = "gemini-3.8-live")]
-        model: String,
+    /// Inspect the executable capability registry. This is read-only and local.
+    Capabilities {
+        /// Emit stable machine-readable metadata.
+        #[arg(long)]
+        json: bool,
+        /// Optional words matched against id, category, name, description and example.
+        #[arg(value_name = "QUERY")]
+        query: Vec<String>,
     },
     /// Inspect local structured Markdown or prepare up to three reviewed changes.
     Roadmap {
@@ -377,19 +380,24 @@ pub enum AgentCommand {
     },
 }
 
-#[cfg(target_os = "linux")]
-mod talkback;
-
 pub(super) fn run(command: AgentCommand) -> u8 {
-    if let AgentCommand::Talkback { model } = &command {
-        #[cfg(target_os = "linux")]
-        return talkback::run(model);
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = model;
-            eprintln!("Gemini Live talkback is unsupported on this platform");
-            return super::EXIT_REFUSED;
+    if let AgentCommand::Capabilities { json, query } = &command {
+        let query = query.join(" ");
+        if *json {
+            match serde_json::to_string_pretty(&x_agent::capabilities::json(&query)) {
+                Ok(value) => println!("{value}"),
+                Err(error) => {
+                    eprintln!("Could not encode capability catalog: {error}");
+                    return super::EXIT_REFUSED;
+                }
+            }
+        } else {
+            for capability in x_agent::capabilities::search(&query) {
+                println!("{}", capability.detail());
+                println!();
+            }
         }
+        return 0;
     }
     if let AgentCommand::Heard { command, index } = &command {
         return match crate::agent_host::heard::command(command, *index) {
@@ -606,7 +614,7 @@ pub(super) fn run(command: AgentCommand) -> u8 {
         AgentCommand::Desktop { output } => (AgentAction::Desktop, output),
         AgentCommand::Doctor { .. } => unreachable!("doctor handled locally"),
         AgentCommand::Heard { .. } => unreachable!("heard handled locally"),
-        AgentCommand::Talkback { .. } => unreachable!("talkback handled locally"),
+        AgentCommand::Capabilities { .. } => unreachable!("capabilities handled locally"),
         AgentCommand::Key { .. } => unreachable!("key handled locally"),
         AgentCommand::Context { output } => (AgentAction::Context, output),
         AgentCommand::IntegrateFastForward {

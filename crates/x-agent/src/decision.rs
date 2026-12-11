@@ -255,7 +255,14 @@ fn request(utterance: &str, plans: &[Vec<Action>]) -> Value {
         let ordered = actions
             .iter()
             .enumerate()
-            .map(|(step, action)| format!("{}. {}", step + 1, action.describe()))
+            .map(|(step, action)| {
+                format!(
+                    "{}. [{}] {}",
+                    step + 1,
+                    action.capability().id,
+                    action.describe()
+                )
+            })
             .collect::<Vec<_>>()
             .join("; ");
         criteria.insert(

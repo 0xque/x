@@ -1,0 +1,1043 @@
+//! Authoritative typed capability metadata for X's executable Action registry.
+//!
+//! The registry is tied exhaustively to `Action`: adding an Action requires a
+//! descriptor before it compiles. Execution still occurs only through the existing
+//! typed handlers; catalog metadata never grants authority or bypasses policy.
+
+use serde::Serialize;
+
+use crate::browser_tab::Op as Tab;
+use crate::sys::{Capability as SystemCapability, Op as Sys};
+use crate::tools::{Action, Requirement, Risk};
+use crate::wm::{Cap, Op, SupportState};
+
+const ALL: &[&str] = &["linux", "macos", "windows"];
+const LIN_WIN: &[&str] = &["linux", "windows"];
+const LIN_MAC: &[&str] = &["linux", "macos"];
+const LIN: &[&str] = &["linux"];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParameterKind {
+    InstalledApp,
+    PublicHttpsUrl,
+    OptionalBrowser,
+    SearchSite,
+    Text,
+    CaptureMode,
+    Percent,
+    Boolean,
+    WindowTarget,
+    Workspace,
+    ScopedDirectory,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct Parameter {
+    pub name: &'static str,
+    pub kind: ParameterKind,
+    pub description: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputKind {
+    LaunchReceipt,
+    NativeWindow,
+    SystemState,
+    ClipboardReceipt,
+    OwnedPath,
+    Observation,
+    WorkResult,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct Output {
+    pub name: &'static str,
+    pub kind: OutputKind,
+    pub description: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handler {
+    NativeAction,
+    WorkService,
+    ContextService,
+    WorkflowService,
+    ComputerService,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verification {
+    DispatchOnly,
+    NativeReadback,
+    SystemReadback,
+    ClipboardReadback,
+    OwnedFileWrite,
+    Observation,
+    DeliveryOnly,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undo {
+    None,
+    Conditional,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cancellation {
+    BeforeDispatch,
+    Cooperative,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AvailabilityState {
+    Available,
+    NeedsRuntime,
+    NeedsPermission,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Availability {
+    pub state: AvailabilityState,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Capability {
+    pub id: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub example: &'static str,
+    pub parameters: &'static [Parameter],
+    pub outputs: &'static [Output],
+    pub risk: Risk,
+    pub permissions: &'static [Requirement],
+    pub platforms: &'static [&'static str],
+    pub handler: Handler,
+    pub verification: Verification,
+    pub cancellation: Cancellation,
+    pub timeout_secs: u64,
+    pub undo: Undo,
+    pub preconditions: &'static str,
+}
+
+fn stricter(left: AvailabilityState, right: AvailabilityState) -> AvailabilityState {
+    use AvailabilityState::{Available, NeedsPermission, NeedsRuntime, Unavailable};
+    match (left, right) {
+        (Unavailable, _) | (_, Unavailable) => Unavailable,
+        (NeedsPermission, _) | (_, NeedsPermission) => NeedsPermission,
+        (NeedsRuntime, _) | (_, NeedsRuntime) => NeedsRuntime,
+        (Available, Available) => Available,
+    }
+}
+
+fn system_availability(
+    available: &[SystemCapability],
+    capability: SystemCapability,
+    label: &str,
+) -> Availability {
+    let supported = available.contains(&capability);
+    Availability {
+        state: if supported {
+            AvailabilityState::Available
+        } else {
+            AvailabilityState::Unavailable
+        },
+        reason: if supported {
+            format!("{label} backend detected")
+        } else {
+            format!("{label} backend not detected")
+        },
+    }
+}
+
+impl Capability {
+    pub fn availability(&self) -> Availability {
+        if !self.platforms.contains(&std::env::consts::OS) {
+            return Availability {
+                state: AvailabilityState::Unavailable,
+                reason: format!("not implemented for {}", std::env::consts::OS),
+            };
+        }
+
+        let needs_windows = self
+            .permissions
+            .iter()
+            .any(|requirement| matches!(requirement, Requirement::Window(_)));
+        let window_report = needs_windows.then(crate::wm::report);
+        let system_caps = crate::sys::capabilities(&crate::sys::Local);
+        let mut state = AvailabilityState::Available;
+        let mut reasons = Vec::new();
+
+        for requirement in self.permissions {
+            let current = match requirement {
+                Requirement::Window(capability) => {
+                    let support = window_report
+                        .as_ref()
+                        .and_then(|report| {
+                            report
+                                .capabilities
+                                .iter()
+                                .find(|entry| entry.capability == *capability)
+                        })
+                        .map(|entry| entry.state);
+                    match support {
+                        Some(SupportState::Supported) => Availability {
+                            state: AvailabilityState::Available,
+                            reason: format!("{capability:?} desktop operation detected"),
+                        },
+                        Some(SupportState::NeedsPermission) => Availability {
+                            state: AvailabilityState::NeedsPermission,
+                            reason: format!("{capability:?} needs desktop permission"),
+                        },
+                        Some(SupportState::Partial) => Availability {
+                            state: AvailabilityState::NeedsRuntime,
+                            reason: format!(
+                                "{capability:?} is only partially available on this desktop"
+                            ),
+                        },
+                        _ => Availability {
+                            state: AvailabilityState::Unavailable,
+                            reason: format!(
+                                "{capability:?} is not supported by the selected desktop backend"
+                            ),
+                        },
+                    }
+                }
+                Requirement::Launch => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason: "the exact launch target is resolved at planning".into(),
+                },
+                Requirement::KeyboardInput => {
+                    #[cfg(target_os = "linux")]
+                    let available = crate::tools::which("wtype").is_some();
+                    #[cfg(windows)]
+                    let available = true;
+                    #[cfg(not(any(target_os = "linux", windows)))]
+                    let available = false;
+                    Availability {
+                        state: if available {
+                            AvailabilityState::Available
+                        } else {
+                            AvailabilityState::Unavailable
+                        },
+                        reason: if available {
+                            "bounded keyboard-input backend detected".into()
+                        } else {
+                            "bounded keyboard-input backend is unavailable".into()
+                        },
+                    }
+                }
+                Requirement::KeyboardShortcuts => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason: "the compositor shortcut source is checked when queried".into(),
+                },
+                Requirement::ClipboardWrite => {
+                    #[cfg(target_os = "linux")]
+                    let available = crate::tools::which("wl-copy").is_some()
+                        && crate::tools::which("wl-paste").is_some();
+                    #[cfg(any(windows, target_os = "macos"))]
+                    let available = true;
+                    Availability {
+                        state: if available {
+                            AvailabilityState::Available
+                        } else {
+                            AvailabilityState::Unavailable
+                        },
+                        reason: if available {
+                            "clipboard write/readback backend detected".into()
+                        } else {
+                            "clipboard write/readback backend is unavailable".into()
+                        },
+                    }
+                }
+                Requirement::ScreenCapture => {
+                    #[cfg(target_os = "linux")]
+                    let helper = crate::tools::which("grim").is_some();
+                    #[cfg(not(target_os = "linux"))]
+                    let helper = true;
+                    Availability {
+                        state: if helper {
+                            AvailabilityState::NeedsPermission
+                        } else {
+                            AvailabilityState::Unavailable
+                        },
+                        reason: if helper {
+                            "capture mode and OS screen permission are checked at execution".into()
+                        } else {
+                            "screen capture helper is unavailable".into()
+                        },
+                    }
+                }
+                Requirement::Accessibility => Availability {
+                    state: AvailabilityState::NeedsPermission,
+                    reason: "target-specific accessibility and app grants are checked at execution"
+                        .into(),
+                },
+                Requirement::SystemAudio => {
+                    system_availability(&system_caps, SystemCapability::Audio, "audio")
+                }
+                Requirement::SystemBrightness => {
+                    system_availability(&system_caps, SystemCapability::Brightness, "brightness")
+                }
+                Requirement::SystemMedia => {
+                    system_availability(&system_caps, SystemCapability::Media, "media")
+                }
+                Requirement::CodingSession => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason:
+                        "configured coding adapter and reviewed workspace are checked at planning"
+                            .into(),
+                },
+            };
+            state = stricter(state, current.state);
+            reasons.push(current.reason);
+        }
+
+        Availability {
+            state,
+            reason: reasons.join("; "),
+        }
+    }
+
+    pub fn approval(&self) -> &'static str {
+        if self.risk.is_low_risk() && self.handler == Handler::NativeAction {
+            "review by default; autonomous only when the local policy explicitly permits it"
+        } else {
+            "explicit review or an already reviewed scoped workflow is required"
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        let availability = self.availability();
+        format!(
+            "{} · {}\n{}\nExample: {}\nInputs: {}\nOutputs: {}\nPlatforms: {}\nAvailability: {:?} — {}\nRisk: {:?} — {}\nPermissions: {:?}\nHandler: {:?} · verification: {:?} · cancellation: {:?} · timeout: {}s · undo: {:?}\nPreconditions: {}",
+            self.id,
+            self.title,
+            self.description,
+            if self.example.is_empty() {
+                "context/workflow only or provider-selected"
+            } else {
+                self.example
+            },
+            self.parameters
+                .iter()
+                .map(|parameter| format!(
+                    "{} ({:?}: {})",
+                    parameter.name, parameter.kind, parameter.description
+                ))
+                .collect::<Vec<_>>()
+                .join("; "),
+            self.outputs
+                .iter()
+                .map(|output| format!(
+                    "{} ({:?}: {})",
+                    output.name, output.kind, output.description
+                ))
+                .collect::<Vec<_>>()
+                .join("; "),
+            self.platforms.join(", "),
+            availability.state,
+            availability.reason,
+            self.risk,
+            self.approval(),
+            self.permissions,
+            self.handler,
+            self.verification,
+            self.cancellation,
+            self.timeout_secs,
+            self.undo,
+            self.preconditions,
+        )
+    }
+}
+
+macro_rules! registry {
+    ($( $name:ident : $pattern:pat => $entry:expr; )*) => {
+        $(static $name: Capability = $entry;)*
+        pub static ALL_CAPABILITIES: &[&Capability] = &[$(&$name),*];
+
+        impl Action {
+            pub fn capability(&self) -> &'static Capability {
+                match self {
+                    $($pattern => &$name,)*
+                }
+            }
+        }
+    };
+}
+
+registry! {
+    APP: Action::App { .. } => Capability {
+        id: "app.open",
+        category: "Applications",
+        title: "Open application",
+        description: "Launch an exact approved or installed application.",
+        example: "open Firefox",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::InstalledApp, description: "Exact installed id or approved alias" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached application launch receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Launch],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Exact app lookup; target must be present in the installed application catalog.",
+    };
+    URL: Action::Url { .. } => Capability {
+        id: "browser.open_url",
+        category: "Browser",
+        title: "Open website",
+        description: "Open an explicitly supplied public HTTPS URL.",
+        example: "open https://example.org",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::PublicHttpsUrl, description: "Public HTTPS URL without embedded credentials" }, Parameter { name: "browser", kind: ParameterKind::OptionalBrowser, description: "Approved browser or system default" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached browser launch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::Launch],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Public HTTPS only; the page itself is untrusted data.",
+    };
+    SEARCH: Action::Search { .. } => Capability {
+        id: "browser.search",
+        category: "Browser",
+        title: "Search website",
+        description: "Send an explicit query to an approved search provider.",
+        example: "search YouTube for cats",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::SearchSite, description: "Approved search provider" }, Parameter { name: "query", kind: ParameterKind::Text, description: "1-300 characters without controls" }, Parameter { name: "browser", kind: ParameterKind::OptionalBrowser, description: "Approved browser or system default" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached browser launch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::Launch],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Search sends the explicit query to the selected provider.",
+    };
+    SCREENSHOT: Action::Screenshot { .. } => Capability {
+        id: "desktop.screenshot",
+        category: "Desktop",
+        title: "Save screenshot",
+        description: "Save an explicitly requested local screenshot.",
+        example: "take a screenshot",
+        parameters: &[Parameter { name: "mode", kind: ParameterKind::CaptureMode, description: "screen, window or region" }],
+        outputs: &[Output { name: "path", kind: OutputKind::OwnedPath, description: "New owner-selected or Pictures image path" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::ScreenCapture],
+        platforms: ALL,
+        handler: Handler::NativeAction,
+        verification: Verification::OwnedFileWrite,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 20,
+        undo: Undo::None,
+        preconditions: "Captures are local; unsupported capture modes are refused rather than broadened.",
+    };
+    TABNEW: Action::BrowserTab { op: Tab::New } => Capability {
+        id: "browser.tab.new",
+        category: "Browser",
+        title: "New tab",
+        description: "Send the fixed new-tab shortcut to the identified focused browser.",
+        example: "new tab",
+        parameters: &[],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Key dispatch receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::KeyboardInput],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Known focused browser required; key dispatch is not tab readback.",
+    };
+    TABCLOSE: Action::BrowserTab { op: Tab::Close } => Capability {
+        id: "browser.tab.close",
+        category: "Browser",
+        title: "Close tab",
+        description: "Send the fixed close-tab shortcut to the identified focused browser.",
+        example: "close this tab",
+        parameters: &[],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Key dispatch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::Window(Cap::List), Requirement::KeyboardInput],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Known focused browser required; there is no exact tab identity.",
+    };
+    TABREOPEN: Action::BrowserTab { op: Tab::Reopen } => Capability {
+        id: "browser.tab.reopen",
+        category: "Browser",
+        title: "Reopen closed tab",
+        description: "Send the fixed restore-tab shortcut to the identified focused browser.",
+        example: "reopen closed tab",
+        parameters: &[],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Key dispatch receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::KeyboardInput],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Known focused browser required; there is no tab readback.",
+    };
+    VOLUME: Action::System { op: Sys::SetVolume(_) } => Capability {
+        id: "system.volume",
+        category: "System",
+        title: "Set volume",
+        description: "Set default audio volume and verify readback.",
+        example: "set volume to 20%",
+        parameters: &[Parameter { name: "level", kind: ParameterKind::Percent, description: "0-100" }],
+        outputs: &[Output { name: "state", kind: OutputKind::SystemState, description: "Verified default sink volume" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::SystemAudio],
+        platforms: LIN_MAC,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::Conditional,
+        preconditions: "A supported audio backend must answer both mutation and readback.",
+    };
+    MUTE: Action::System { op: Sys::SetMute(_) } => Capability {
+        id: "system.mute",
+        category: "System",
+        title: "Mute or unmute",
+        description: "Set mute state and verify readback.",
+        example: "mute audio",
+        parameters: &[Parameter { name: "muted", kind: ParameterKind::Boolean, description: "true or false" }],
+        outputs: &[Output { name: "state", kind: OutputKind::SystemState, description: "Verified mute state" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::SystemAudio],
+        platforms: LIN_MAC,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::Conditional,
+        preconditions: "A supported audio backend must answer both mutation and readback.",
+    };
+    BRIGHTNESS: Action::System { op: Sys::SetBrightness(_) } => Capability {
+        id: "system.brightness",
+        category: "System",
+        title: "Set brightness",
+        description: "Set supported display brightness and verify readback.",
+        example: "set brightness to 40%",
+        parameters: &[Parameter { name: "level", kind: ParameterKind::Percent, description: "0-100" }],
+        outputs: &[Output { name: "state", kind: OutputKind::SystemState, description: "Verified brightness" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::SystemBrightness],
+        platforms: LIN,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::Conditional,
+        preconditions: "brightnessctl and device permission are required on Linux.",
+    };
+    PLAY: Action::System { op: Sys::Play } => Capability {
+        id: "media.play",
+        category: "Media",
+        title: "Play media",
+        description: "Resume playback through supported media controls.",
+        example: "play music",
+        parameters: &[],
+        outputs: &[Output { name: "state", kind: OutputKind::SystemState, description: "Verified playback state where supported" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::SystemMedia],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::None,
+        preconditions: "playerctl and a responsive player are required on Linux.",
+    };
+    PAUSE: Action::System { op: Sys::Pause } => Capability {
+        id: "media.pause",
+        category: "Media",
+        title: "Pause media",
+        description: "Pause playback through supported media controls.",
+        example: "pause music",
+        parameters: &[],
+        outputs: &[Output { name: "state", kind: OutputKind::SystemState, description: "Verified playback state where supported" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::SystemMedia],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::None,
+        preconditions: "playerctl and a responsive player are required on Linux.",
+    };
+    NEXT: Action::System { op: Sys::Next } => Capability {
+        id: "media.next",
+        category: "Media",
+        title: "Next track",
+        description: "Request the next track.",
+        example: "next track",
+        parameters: &[],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Media control dispatch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::SystemMedia],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::None,
+        preconditions: "Track transition is not promoted to verified success without readback.",
+    };
+    PREVIOUS: Action::System { op: Sys::Previous } => Capability {
+        id: "media.previous",
+        category: "Media",
+        title: "Previous track",
+        description: "Request the previous track.",
+        example: "previous track",
+        parameters: &[],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Media control dispatch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::SystemMedia],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::None,
+        preconditions: "Track transition is not promoted to verified success without readback.",
+    };
+    TYPE: Action::Type { .. } => Capability {
+        id: "input.type",
+        category: "Input",
+        title: "Type literal text",
+        description: "Insert literal text without pressing Enter.",
+        example: "type hello",
+        parameters: &[Parameter { name: "text", kind: ParameterKind::Text, description: "1-300 characters without controls or newlines" }],
+        outputs: &[Output { name: "dispatch", kind: OutputKind::LaunchReceipt, description: "Typing dispatch receipt; field contents are not read back" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::KeyboardInput],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Focused input only; this action does not bind a reviewed field identity.",
+    };
+    FOCUS: Action::Window { op: Op::Focus, .. } => Capability {
+        id: "window.focus",
+        category: "Desktop",
+        title: "Focus window",
+        description: "Resolve and focus a native window.",
+        example: "focus Firefox",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified exact native window identity" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Focus)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Window backend and exact target required.",
+    };
+    BACK: Action::Window { op: Op::Back, .. } => Capability {
+        id: "window.back",
+        category: "Desktop",
+        title: "Previous window",
+        description: "Focus the previous known window.",
+        example: "previous window",
+        parameters: &[],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified previous native window identity" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Focus)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Previous window must still have its observed identity.",
+    };
+    MOVE: Action::Window { op: Op::Move, .. } => Capability {
+        id: "window.move",
+        category: "Desktop",
+        title: "Move window to workspace",
+        description: "Move an identified window to an allowed workspace.",
+        example: "move Firefox to workspace 3",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }, Parameter { name: "workspace", kind: ParameterKind::Workspace, description: "1-10 or supported relative destination" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified final workspace on exact native identity" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::MoveToWorkspace)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Exact identity and a supported workspace destination are required.",
+    };
+    WORKSPACE: Action::Window { op: Op::Workspace, .. } => Capability {
+        id: "workspace.switch",
+        category: "Desktop",
+        title: "Switch workspace",
+        description: "Switch to a supported workspace.",
+        example: "switch to workspace 3",
+        parameters: &[Parameter { name: "workspace", kind: ParameterKind::Workspace, description: "1-10 or supported relative destination" }],
+        outputs: &[Output { name: "workspace", kind: OutputKind::SystemState, description: "Verified active workspace" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::SwitchWorkspace)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Window backend and supported destination required.",
+    };
+    MAXIMIZE: Action::Window { op: Op::Maximize, .. } => Capability {
+        id: "window.maximize",
+        category: "Desktop",
+        title: "Maximize window",
+        description: "Maximize the identified window.",
+        example: "maximize this window",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified maximized state" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Maximize)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Window backend and exact target required.",
+    };
+    MINIMIZE: Action::Window { op: Op::Minimize, .. } => Capability {
+        id: "window.minimize",
+        category: "Desktop",
+        title: "Minimize window",
+        description: "Minimize the identified window.",
+        example: "minimize this window",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified minimized state" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Minimize)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::Conditional,
+        preconditions: "Window backend and exact target required.",
+    };
+    CLOSE: Action::Window { op: Op::Close, .. } => Capability {
+        id: "window.close",
+        category: "Desktop",
+        title: "Close window",
+        description: "Close an exactly reviewed native window.",
+        example: "close this window",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::WindowTarget, description: "App or current window; optional ordinal" }],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified disappearance of exact reviewed identity" }],
+        risk: Risk::Destructive,
+        permissions: &[Requirement::Window(Cap::List), Requirement::Window(Cap::Close)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Explicit approval and an exact identity recheck are required before dispatch.",
+    };
+    LIST: Action::Window { op: Op::List, .. } => Capability {
+        id: "window.list",
+        category: "Desktop",
+        title: "List windows",
+        description: "Read current native window information.",
+        example: "list windows",
+        parameters: &[],
+        outputs: &[Output { name: "windows", kind: OutputKind::Observation, description: "Current bounded native window snapshot" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::Window(Cap::List)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::Observation,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Window enumeration must be available.",
+    };
+    KEYS: Action::Window { op: Op::Keys, .. } => Capability {
+        id: "desktop.shortcuts",
+        category: "Desktop",
+        title: "Find keyboard shortcuts",
+        description: "Read supported local keyboard shortcut information.",
+        example: "show my keyboard shortcuts",
+        parameters: &[Parameter { name: "question", kind: ParameterKind::Text, description: "Shortcut query or empty" }],
+        outputs: &[Output { name: "shortcuts", kind: OutputKind::Observation, description: "Local shortcut information" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::Window(Cap::List), Requirement::KeyboardShortcuts],
+        platforms: LIN,
+        handler: Handler::NativeAction,
+        verification: Verification::Observation,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "Supported local compositor configuration is required.",
+    };
+    UNDO: Action::Window { op: Op::Undo, .. } => Capability {
+        id: "window.undo",
+        category: "Desktop",
+        title: "Undo window operation",
+        description: "Reverse a recent verified native window change.",
+        example: "undo that",
+        parameters: &[],
+        outputs: &[Output { name: "window", kind: OutputKind::NativeWindow, description: "Verified reversed native state" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Window(Cap::List)],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::NativeReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Undo history must be fresh and the current state must still match the recorded post-state.",
+    };
+    OPENCODE: Action::Opencode => Capability {
+        id: "developer.open_opencode",
+        category: "Developer",
+        title: "Open OpenCode",
+        description: "Launch OpenCode in a new temporary folder.",
+        example: "open opencode session",
+        parameters: &[],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached OpenCode terminal launch receipt" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::Launch, Requirement::CodingSession],
+        platforms: LIN_WIN,
+        handler: Handler::NativeAction,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Installed OpenCode and a supported terminal are required.",
+    };
+    SESSION: Action::Session { .. } => Capability {
+        id: "developer.session",
+        category: "Developer",
+        title: "Temporary coding session",
+        description: "Send an explicit goal to the reviewed Work path.",
+        example: "start a temporary session to inspect tests",
+        parameters: &[Parameter { name: "goal", kind: ParameterKind::Text, description: "1-1000 characters" }],
+        outputs: &[Output { name: "work", kind: OutputKind::WorkResult, description: "Bounded coding-provider result" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::CodingSession],
+        platforms: ALL,
+        handler: Handler::WorkService,
+        verification: Verification::DeliveryOnly,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 1800,
+        undo: Undo::None,
+        preconditions: "A configured coding adapter and Work approval are required.",
+    };
+    COPY: Action::Copy { .. } => Capability {
+        id: "clipboard.copy",
+        category: "Input",
+        title: "Copy selected text",
+        description: "Copy explicitly supplied local text and read it back.",
+        example: "",
+        parameters: &[Parameter { name: "text", kind: ParameterKind::Text, description: "1-8000 characters without NUL" }],
+        outputs: &[Output { name: "clipboard", kind: OutputKind::ClipboardReceipt, description: "Immediate clipboard readback receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::ClipboardWrite],
+        platforms: ALL,
+        handler: Handler::ContextService,
+        verification: Verification::ClipboardReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "This action is constructed only by trusted local context commands.",
+    };
+    TERMINAL: Action::Terminal { .. } => Capability {
+        id: "workflow.terminal",
+        category: "Developer",
+        title: "Open project terminal",
+        description: "Launch a supported terminal in a reviewed directory.",
+        example: "",
+        parameters: &[Parameter { name: "directory", kind: ParameterKind::ScopedDirectory, description: "Existing approved directory under home" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached terminal launch receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Launch],
+        platforms: LIN_WIN,
+        handler: Handler::WorkflowService,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Workflow path scope and a supported terminal are required.",
+    };
+    FOLDER: Action::Folder { .. } => Capability {
+        id: "workflow.folder",
+        category: "Files",
+        title: "Open folder",
+        description: "Launch the file manager for a reviewed directory.",
+        example: "",
+        parameters: &[Parameter { name: "directory", kind: ParameterKind::ScopedDirectory, description: "Existing approved directory under home" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Detached file-manager launch receipt" }],
+        risk: Risk::Reversible,
+        permissions: &[Requirement::Launch],
+        platforms: LIN_WIN,
+        handler: Handler::WorkflowService,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 15,
+        undo: Undo::None,
+        preconditions: "Workflow path scope and a supported file manager are required.",
+    };
+    COMPUTER: Action::Computer { .. } => Capability {
+        id: "computer.operate",
+        category: "Desktop",
+        title: "Operate granted application",
+        description: "Run the bounded observe/decide/act loop in one granted application.",
+        example: "",
+        parameters: &[Parameter { name: "app", kind: ParameterKind::InstalledApp, description: "Approved browser, editor or file manager" }, Parameter { name: "goal", kind: ParameterKind::Text, description: "1-1000 characters" }],
+        outputs: &[Output { name: "observation", kind: OutputKind::Observation, description: "Verified bounded application result" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::Launch, Requirement::Accessibility],
+        platforms: LIN_WIN,
+        handler: Handler::ComputerService,
+        verification: Verification::Observation,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 300,
+        undo: Undo::None,
+        preconditions: "App grant, accessibility, planner, and separate remote consent when required.",
+    };
+}
+
+pub fn all() -> &'static [&'static Capability] {
+    ALL_CAPABILITIES
+}
+
+pub fn by_id(id: &str) -> Option<&'static Capability> {
+    ALL_CAPABILITIES
+        .iter()
+        .copied()
+        .find(|entry| entry.id == id)
+}
+
+pub fn search(query: &str) -> Vec<&'static Capability> {
+    let query = query.trim().to_ascii_lowercase();
+    ALL_CAPABILITIES
+        .iter()
+        .copied()
+        .filter(|entry| {
+            let haystack = format!(
+                "{} {} {} {} {}",
+                entry.id, entry.category, entry.title, entry.description, entry.example
+            )
+            .to_ascii_lowercase();
+            query.split_whitespace().all(|term| haystack.contains(term))
+        })
+        .collect()
+}
+
+/// Stable, machine-readable catalog generated directly from the executable registry.
+pub fn json(query: &str) -> serde_json::Value {
+    serde_json::Value::Array(
+        search(query)
+            .into_iter()
+            .map(|entry| {
+                let mut value =
+                    serde_json::to_value(entry).expect("static capability metadata serializes");
+                value["availability"] =
+                    serde_json::to_value(entry.availability()).expect("availability serializes");
+                value["approval"] = serde_json::json!(entry.approval());
+                value
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn ids_are_unique_and_examples_reach_the_same_executable_descriptor() {
+        let mut ids = HashSet::new();
+        for entry in ALL_CAPABILITIES {
+            assert!(ids.insert(entry.id), "{}", entry.id);
+            assert!(!entry.description.is_empty());
+            assert!(!entry.outputs.is_empty());
+            assert!(!entry.permissions.is_empty());
+            assert!(entry.timeout_secs > 0);
+            if !entry.example.is_empty() {
+                let actions = crate::tools::plan_rules(entry.example)
+                    .unwrap_or_else(|| panic!("unrecognized example: {}", entry.example));
+                assert_eq!(actions.len(), 1, "{}", entry.id);
+                assert_eq!(actions[0].capability().id, entry.id, "{}", entry.example);
+                assert_eq!(actions[0].risk(), entry.risk);
+                assert_eq!(actions[0].requirements(), entry.permissions);
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_is_read_only_and_conservative_about_runtime_support() {
+        let entries = search("browser tab");
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.verification == Verification::DispatchOnly)
+        );
+        assert!(search("unregistered action 123").is_empty());
+        assert_eq!(json("").as_array().unwrap().len(), ALL_CAPABILITIES.len());
+        assert!(by_id("window.move").is_some());
+        assert!(by_id("shell.execute").is_none());
+    }
+
+    #[test]
+    fn every_action_variant_gets_policy_from_its_descriptor() {
+        for action in [
+            Action::App {
+                target: "firefox".into(),
+            },
+            Action::System {
+                op: Sys::SetVolume(20),
+            },
+            Action::Window {
+                op: Op::Close,
+                target: crate::wm::Target::default(),
+                ws: None,
+            },
+            Action::BrowserTab { op: Tab::New },
+        ] {
+            assert_eq!(action.risk(), action.capability().risk);
+            assert_eq!(action.requirements(), action.capability().permissions);
+        }
+    }
+}

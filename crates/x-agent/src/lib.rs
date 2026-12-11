@@ -10,6 +10,7 @@
 
 pub mod browser_tab;
 pub mod cancellation;
+pub mod capabilities;
 pub mod clipboard;
 pub mod computer;
 pub mod context;

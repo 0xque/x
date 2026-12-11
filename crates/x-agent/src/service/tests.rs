@@ -2089,6 +2089,7 @@ fn a_task_key_is_bound_to_the_current_step_and_claimed_once() {
     assert_eq!(request.idempotency_key.task, current.id);
     assert_eq!(request.origin, Origin::Rules);
     assert_eq!(request.input_source, InputSource::PushToTalk);
+    assert_eq!(request.capability, "app.open");
     assert_eq!(request.risk, Risk::Reversible);
     assert_eq!(request.requirements, [tools::Requirement::Launch]);
     assert!(s.approve(prior.id).is_err());

@@ -29,12 +29,11 @@ dependency and UI migrations separate unless a verified incompatibility makes
 them necessary. The pinned dependencies are retained for this focused agent
 milestone, rather than combining it with an unrelated upstream Rune migration.
 
-The complete requested product is **not finished**. In particular, a larger
-capability registry, general natural-language DAG construction, GitHub writes,
-broader file/productivity controls, live model evaluation and installed-desktop
-acceptance remain work. An existing experimental Gemini talkback entry point
-conflicts with the new silent product requirement and must be retired as an
-explicit product change; it is not part of the new execution flow.
+The complete requested product is **not finished**. The stacked registry
+milestone now centralizes metadata for the currently executable Action set and
+retires the optional Gemini talkback surface. General natural-language DAG
+construction, GitHub writes, broader file/productivity controls, live model
+evaluation and installed-desktop acceptance remain work.
 
 ## Documentation map
 
@@ -46,7 +45,7 @@ top-level descriptions:
 | Research | [OS agent research](os-agent-v2-research.md), with primary sources and unmeasured comparisons labeled |
 | Architecture | The architecture section below, the [feature index](../features/README.md), and the linked source |
 | Implementation ledger | The milestone ledger below and the PR's actual commit/check links |
-| Capabilities | The current audit below and [X behavior map](../features/x-agent.md); a generated full registry is still open |
+| Capabilities | crates/x-agent/src/capabilities.rs is the executable Action metadata source; CLI and Quick discovery are generated from it |
 | Design | [Existing native design system](../design-system.md), with the silent-product constraints below |
 | Security | The execution boundaries below, [grants](../../crates/x-agent/src/grants.rs), and exact action validation |
 | Testing | The reproducible checks and evidence section below; physical acceptance remains separate |
@@ -65,7 +64,7 @@ It is a deterministic parser corpus, not measured model accuracy.
 | Local transcription and dictation | Implemented, insufficient physical verification for this revision: `src/transcription`, `src/linux/dictation.rs`, `src/dictation` | Real microphone, endpoint, language, accuracy and latency acceptance on the owner's machine |
 | Dictate / Actions / Work / Auto / Smart | Implemented, with a broken Linux authority boundary: `src/agent_host.rs`, `src/linux/dictation.rs` | Route original final speech before optional transformations; pin the mode at capture |
 | Wake words and hands-free capture | Implemented with unsafe partial-completion behavior: `src/agent_host/wake.rs` | Duration limits and stream interruptions must discard partial commands; noise recovery must remain explicit |
-| Typed Actions | Implemented and covered by core tests: `crates/x-agent/src/tools.rs` | Metadata is split between action methods, adapters and help text; no comprehensive schema-generated catalog |
+| Typed Actions | Registry milestone: `tools::Action` delegates risk/permissions to `capabilities.rs`; descriptors cover the current executable variants | Broader roadmap operations still need real implementations before they may appear as available capabilities |
 | Choice-only Decider | Partial: `decision.rs`, `decider.rs` | Baseline selects one action and explicitly rejects multiple actions; compound grounding and full-plan choices are needed |
 | Deterministic compound commands | Implemented: `tools::plan_rules`, `tools/sequence.rs` | Five ordered actions, supported grammar and literal rules; not arbitrary conditional planning |
 | Foreground Actions execution | Implemented with a broken compound-target boundary: `service/planning.rs`, `service/execution.rs` | Baseline binds native window identity only for standalone requests |
@@ -80,7 +79,7 @@ It is a deterministic parser corpus, not measured model accuracy.
 | Quick command UI and help | Implemented but incomplete: `quick`, native Rune panes | Help embeds documentation excerpts rather than a single generated capability registry |
 | Background work and approvals | Implemented: service/harness activity, native work and review panes | Installed-provider progress and recovery acceptance; polished compact execution overlay |
 | Broad files/productivity/MCP | Missing or partial relative to the new request | Scoped file mutation, scheduling, timers/notes/calendar, reviewed extension registration and connectors |
-| Silent product contract | Incomplete | Retire the existing optional talkback surface, review default notification audio, implement compact visual execution feedback |
+| Silent product contract | Talkback command/Labs setting removed in the stacked registry milestone | Review default notification audio and finish compact visual execution feedback |
 
 No count of 200–250 working capabilities is claimed. Count registered,
 implemented, permissioned operations with verification support when the registry
@@ -192,6 +191,8 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-005 | Complete bounded Decider choices | Implemented; aggregate core suite passed | Existing typed Actions, quote-aware boundaries, choice provider | 28 Decider tests, including 16 new injected-provider, browser destination, literal, malformed-response, Unicode and bounds regressions | No live provider accuracy/latency measurement yet |
 | V2-006 | Research, architecture and remaining-work traceability | Implemented | This record, research note, feature map and existing roadmap | Source/primary-link inspection; no benchmark winner asserted | Supporting deliverable in implementation PR |
 | V2-007 | Exact commit, remote branch, PR and CI reconciliation | Commit and PR published; local core gates passed | V2-002 through V2-006 | Published tree matches tested source; hosted and native changed-code checks attached to PR #250 | Final native/hosted outcomes are reported in the PR; no merge or release |
+| V2-008 | Authoritative typed capability registry and generated discovery | Implemented on stacked branch; publication evidence recorded after gates | capabilities.rs, tools::Action policy delegation, Decider labels, service request metadata, workflow validation, Quick and CLI catalog | Registry drift/example tests plus full core/native compile gates | Stacked on PR #250; no unimplemented operation is added merely for catalog count |
+| V2-009 | Silent agent surface | Implemented on same stacked branch; publication evidence recorded after gates | Gemini talkback CLI implementation, Labs toggle and native row removed | Full Hex compile/CLI parse coverage; dictation feedback remains separate | Audio-notification default review remains part of native UI milestone |
 
 ## Reproducible checks and evidence
 
@@ -275,14 +276,14 @@ field; this milestone's target binding applies only to native Window actions.
 | Milestone | Deliverable and acceptance gate |
 |---|---|
 | 1. Safe input and bounded compound foundation | Current implementation PR: raw/final routing, incomplete-audio rejection, complete-plan choices and exact compound window binding; core/native regression gates |
-| 2. Registry and discoverability | One typed capability metadata source, actual availability, schemas, risk/permissions, verification/undo metadata; generated catalog and drift test |
+| 2. Registry and discoverability | Stacked implementation underway: one typed metadata source for current executable Actions, conservative runtime availability, schemas, policy, verification/undo/cancellation/timeout metadata, CLI/Quick catalog and drift tests |
 | 3. Dependency-aware spoken plans | Compile launch→verified-window→move, project→configured task→localhost and bounded conditionals into existing DAG; no unresolved references or failed prerequisites dispatched |
 | 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
 | 5. Context, files and browser | Scoped paths, reviewed file-change previews, recent-file references, accessible browser state and stale-field protection; adversarial content and permission regressions |
 | 6. Developer and GitHub workflow | Known project tasks, isolated OpenCode work, verified tests/diffs, reviewed commits/push/PR creation and CI inspection; real authorized fixture repository journey |
 | 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |
 | 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
-| 9. Silent native interface | Retire talkback, review default audio, compact progress/approval/error surfaces, generated catalog, workflow/integration settings; keyboard/reduced-motion/accessibility and native goldens |
+| 9. Silent native interface | Talkback retired in milestone 2 stack; remaining work is default audio review, compact progress/approval/error surfaces, richer catalog/workflow/integration settings, keyboard/reduced-motion/accessibility and native goldens |
 | 10. Production hardening | Evaluated paraphrase/negative corpus, measured models and footprint on target hardware, installed-artifact voice/desktop/provider journeys, packaging and release candidate; publication remains separately reviewed |
 
 Each milestone must contain executable changes and meaningful tests. Use focused
