@@ -85,3 +85,23 @@ pub(super) const COMPARE: Capability = Capability {
     ],
     ..LOCAL_REVIEW
 };
+
+pub(super) const COMPARE_FOLDERS: Capability = Capability {
+    id: "files.compare_document_folders",
+    title: "Compare document folder inventories",
+    description: "Report missing names and different byte sizes across two approved folders.",
+    example: r#"compare document folders Downloads folder "Intake" with Documents folder "Review""#,
+    parameters: &[
+        Parameter {
+            name: "folder",
+            kind: ParameterKind::Text,
+            description: "First exact Downloads or Documents scope",
+        },
+        Parameter {
+            name: "other_folder",
+            kind: ParameterKind::Text,
+            description: "Second exact Downloads or Documents scope",
+        },
+    ],
+    ..LOCAL_REVIEW
+};

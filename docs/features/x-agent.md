@@ -1459,13 +1459,16 @@ or documents shown in the review.
 - `checksum document "report.pdf" in Downloads folder "Intake"`
 - `verify document "report.pdf" in Downloads against SHA-256 <64 hex characters>`
 - `compare document "report.pdf" in Downloads with "copy.pdf" in Documents folder "Review"`
+- `compare document folders Downloads folder "Intake" with Documents folder "Review"`
 
 Use `Downloads` or `Documents`, optionally followed by one named child
 folder. Quote filenames and child-folder names. The same phrases work with
 `hex agent say`, then `hex agent approve <task-id>` and `hex agent status`.
-X lists names and sizes or reports the checksum or comparison. Raw document
-contents stay out of the result. These commands are read-only and require
-approval even in Autonomous mode.
+X lists names and sizes or reports the checksum or comparison. Folder
+comparison reports missing names and different sizes. Use document
+comparison to check byte equality. Raw document contents stay out of the
+result. These commands are read-only and require approval even in
+Autonomous mode.
 
 The supported types are PDF, TXT, Markdown and CSV. Byte checks refuse
 symlinks, hard-linked and executable files, and paths crossing a mount

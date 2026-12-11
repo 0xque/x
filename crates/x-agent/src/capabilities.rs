@@ -1244,6 +1244,7 @@ registry! {
     CHECKSUM_DOCUMENT: Action::Documents { command: crate::documents::Command::Checksum { .. } } => documents::CHECKSUM;
     VERIFY_DOCUMENT: Action::Documents { command: crate::documents::Command::Verify { .. } } => documents::VERIFY;
     COMPARE_DOCUMENTS: Action::Documents { command: crate::documents::Command::Compare { .. } } => documents::COMPARE;
+    COMPARE_DOCUMENT_FOLDERS: Action::Documents { command: crate::documents::Command::CompareFolders { .. } } => documents::COMPARE_FOLDERS;
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",
         category: "Files",
