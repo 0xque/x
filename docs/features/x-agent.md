@@ -311,6 +311,22 @@ credential patterns in the path and title and asks for Work approval. This is
 fetches the page or forwards page contents. Direct tab and screen capture
 still require separately permissioned adapters.
 
+### Exact-head hosted CI inspection
+
+X can inspect hosted GitHub checks only as bounded read-only metadata for an
+explicit repository, pull request number, authenticated account and full
+expected head commit. The PR identity and account are rechecked, and inspection
+is refused if the head moved.
+
+The compact result classifies the exact observed check set as passing, failing,
+pending, incomplete or no-checks. Unknown check values and truncated check sets
+are never promoted to passing. A known failure remains failing even when other
+metadata is incomplete.
+
+This path does not request logs, annotations, job output or credentials, and it
+does not create write authority. A passing summary is a point-in-time CI
+observation, not proof of code correctness or permission to merge.
+
 ### Reviewed GitHub pull-request publication
 
 A tested coding artifact can be published only through a separate explicit review. X first reopens the owned worktree record and requires the current checkout to be clean, the recorded artifact commit to match exactly, and the recorded fixed-suite test evidence to be passing for that same commit.

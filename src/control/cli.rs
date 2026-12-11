@@ -1956,4 +1956,54 @@ mod tests {
         ));
         assert!(Args::try_parse_from(["hex", "agent", "talkback"]).is_err());
     }
+    #[test]
+    fn github_ci_cli_requires_exact_account_and_head() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        let parsed = Args::try_parse_from([
+            "hex",
+            "agent",
+            "github-ci",
+            "owner/repo",
+            "42",
+            "--account",
+            "owner",
+            "--head",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::GithubCi {
+                    repository,
+                    number: 42,
+                    account,
+                    head,
+                    ..
+                }
+            } if repository == "owner/repo"
+                && account == "owner"
+                && head == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+        assert!(
+            Args::try_parse_from([
+                "hex",
+                "agent",
+                "github-ci",
+                "owner/repo",
+                "42",
+                "--account",
+                "owner",
+            ])
+            .is_err(),
+            "exact head is mandatory"
+        );
+    }
 }

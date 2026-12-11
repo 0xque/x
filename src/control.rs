@@ -409,6 +409,13 @@ pub enum AgentAction {
         number: u32,
         account: String,
     },
+    /// Exact-head, read-only hosted CI summary for one pull request.
+    GithubCi {
+        repository: String,
+        number: u32,
+        account: String,
+        head: String,
+    },
     /// Explicit owner-reviewed fast-forward of one X-owned Git worktree.
     IntegrateFastForward {
         project: String,

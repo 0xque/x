@@ -192,6 +192,15 @@ pub enum Action {
         project: String,
         task: String,
     },
+    /// Inspect bounded hosted CI metadata for one exact pull request head.
+    /// Local CLI/service only; remote planners cannot construct this action.
+    #[serde(skip_deserializing)]
+    InspectPullRequestCi {
+        repository: String,
+        number: u32,
+        account: String,
+        head: String,
+    },
     /// Publish one exact tested X-owned artifact as a GitHub pull request.
     /// Only the explicit local publication service constructs this action.
     #[serde(skip_deserializing)]
@@ -263,6 +272,7 @@ pub enum Requirement {
     SystemMedia,
     ScopedFiles,
     ProjectProcess,
+    GitHubRead,
     GitHubWrite,
     CodingSession,
 }
@@ -304,6 +314,15 @@ impl Action {
             Self::ProjectTaskStop { project, task } => {
                 format!("Stop X-owned task {task} in registered project {project}")
             }
+            Self::InspectPullRequestCi {
+                repository,
+                number,
+                head,
+                ..
+            } => format!(
+                "Inspect hosted CI for {repository} PR #{number} at {}",
+                head.get(..12).unwrap_or(head)
+            ),
             Self::PublishPullRequest {
                 repository,
                 base,
@@ -406,6 +425,23 @@ impl Action {
                     || task.chars().any(char::is_control)
                 {
                     return Err("Project task references must be 1-80 printable characters".into());
+                }
+            }
+            Self::InspectPullRequestCi {
+                repository,
+                number,
+                account,
+                head,
+            } => {
+                if !crate::github_read::repository_ok(repository)
+                    || *number == 0
+                    || !crate::github_read::account_ok(account)
+                    || !crate::worktrees::valid_commit(head)
+                {
+                    return Err(
+                        "CI inspection requires exact repository, nonzero PR, account and full head commit"
+                            .into(),
+                    );
                 }
             }
             Self::PublishPullRequest {
@@ -572,6 +608,9 @@ impl Action {
             }
             Self::ProjectTaskStart { .. } | Self::ProjectTaskStop { .. } => {
                 Err("Configured project tasks run through the reviewed project service".into())
+            }
+            Self::InspectPullRequestCi { .. } => {
+                Err("GitHub CI inspection runs through the bounded read-only GitHub service".into())
             }
             Self::PublishPullRequest { .. } => Err(
                 "GitHub publication runs through the explicit reviewed publication service".into(),
