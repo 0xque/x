@@ -263,7 +263,7 @@ impl Registry {
     }
 }
 
-fn validate_task(task: &ProjectTask) -> Result<(), String> {
+pub(crate) fn validate_task(task: &ProjectTask) -> Result<(), String> {
     if task.project_id.is_nil()
         || normalize_id(&task.id)? != task.id
         || normalize_name(&task.name)? != task.name

@@ -4322,7 +4322,7 @@ fn spoken_recent_pdf_request_runs_as_reviewed_file_dependency_without_reading_co
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and_stops_owned_process()
  {
@@ -4342,7 +4342,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
             &project.id.to_string(),
             "dev",
             "Development server",
-            crate::project_processes::test_sleep_argv(),
+            crate::project_processes::test_server_argv(port),
             Some(&format!("http://127.0.0.1:{port}/")),
         )
         .unwrap();
@@ -4393,7 +4393,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
     assert!(foreground.launched.lock().unwrap().is_empty());
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() {
     use crate::project_tasks::Registry as ProjectTaskRegistry;
@@ -4413,7 +4413,7 @@ fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() 
             &project.id.to_string(),
             "dev",
             "Development server",
-            crate::project_processes::test_sleep_argv(),
+            crate::project_processes::test_server_argv(port),
             Some(&readiness),
         )
         .unwrap();
@@ -4482,6 +4482,7 @@ fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() 
 struct FakeGithubPublisher {
     calls: Mutex<Vec<(PathBuf, String, crate::github_publish::Spec)>>,
     fail: bool,
+    stop_after_dispatch: bool,
 }
 
 impl crate::github_publish::Publisher for FakeGithubPublisher {
@@ -4490,11 +4491,15 @@ impl crate::github_publish::Publisher for FakeGithubPublisher {
         checkout: &Path,
         remote: &str,
         spec: &crate::github_publish::Spec,
+        stop: &Cancellation,
     ) -> Result<crate::github_publish::Published, String> {
         self.calls
             .lock()
             .unwrap()
             .push((checkout.to_path_buf(), remote.into(), spec.clone()));
+        if self.stop_after_dispatch {
+            stop.request();
+        }
         if self.fail {
             return Err("fixture GitHub write failed".into());
         }
@@ -4757,6 +4762,7 @@ fn failed_pull_request_publication_is_one_shot_and_never_replays() {
     let publisher = Arc::new(FakeGithubPublisher {
         calls: Mutex::new(Vec::new()),
         fail: true,
+        stop_after_dispatch: false,
     });
     service.set_github_publisher(publisher.clone());
 
@@ -4778,4 +4784,102 @@ fn failed_pull_request_publication_is_one_shot_and_never_replays() {
     assert_eq!(publisher.calls.lock().unwrap().len(), 1);
     assert!(service.approve(plan.id).is_err());
     assert_eq!(publisher.calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn changed_effective_push_destination_refuses_publication_before_network_write() {
+    let (mut service, _directory, repo, project, run, commit) =
+        tested_publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let plan = service
+        .plan_publish_pull_request(
+            &project,
+            &run,
+            "test",
+            &commit,
+            "owner/repo",
+            "owner",
+            "main",
+            "Fix tests",
+        )
+        .unwrap();
+    assert!(plan.steps[0].detail.contains(&commit));
+    assert!(plan.steps[0].detail.contains("GitHub account: owner"));
+    let output = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args([
+            "config",
+            "remote.origin.pushurl",
+            "https://github.com/unapproved/repo.git",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    service.approve(plan.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+    assert!(
+        service
+            .plan_publish_pull_request(
+                &project,
+                &run,
+                "test",
+                &commit,
+                "owner/repo",
+                "owner",
+                "main",
+                "Fix tests",
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn stop_after_github_dispatch_preserves_observed_success_or_partial_failure() {
+    for fail in [false, true] {
+        let (mut service, _directory, _repo, project, run, commit) =
+            tested_publishable_artifact_fixture();
+        let publisher = Arc::new(FakeGithubPublisher {
+            calls: Mutex::new(Vec::new()),
+            fail,
+            stop_after_dispatch: true,
+        });
+        service.set_github_publisher(publisher.clone());
+        let plan = service
+            .plan_publish_pull_request(
+                &project,
+                &run,
+                "test",
+                &commit,
+                "owner/repo",
+                "owner",
+                "main",
+                "Fix tests",
+            )
+            .unwrap();
+        service.approve(plan.id).unwrap();
+        let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+        assert_eq!(
+            done.phase,
+            if fail {
+                Phase::Failed
+            } else {
+                Phase::Completed
+            }
+        );
+        let task = done.task.unwrap();
+        let summary = task.summary.unwrap();
+        if fail {
+            assert!(summary.contains("may be partial"));
+            assert!(summary.contains(&commit));
+            assert!(task.error.unwrap().contains("fixture GitHub write failed"));
+        } else {
+            assert!(summary.contains("https://github.com/owner/repo/pull/77"));
+            assert!(summary.contains("Stop was requested after dispatch"));
+        }
+        assert_eq!(publisher.calls.lock().unwrap().len(), 1);
+        assert!(service.approve(plan.id).is_err());
+    }
 }

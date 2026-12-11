@@ -7,6 +7,11 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::Value;
+
+use crate::cancellation::Cancellation;
+
+mod transport;
 
 const NETWORK_LIMIT: Duration = Duration::from_secs(45);
 
@@ -32,12 +37,18 @@ pub struct Published {
 }
 
 pub trait Publisher: Send + Sync {
-    fn publish(&self, checkout: &Path, remote: &str, spec: &Spec) -> Result<Published, String>;
+    fn publish(
+        &self,
+        checkout: &Path,
+        remote: &str,
+        spec: &Spec,
+        stop: &Cancellation,
+    ) -> Result<Published, String>;
 }
 
 pub struct GhPublisher;
 
-fn capture(command: &mut Command, message: &'static str) -> Result<Vec<u8>, String> {
+fn capture(command: &mut Command, message: &str) -> Result<Vec<u8>, String> {
     let (ok, output) = crate::desktop::capture(command, NETWORK_LIMIT).map_err(|_| message)?;
     if !ok {
         return Err(message.into());
@@ -45,8 +56,7 @@ fn capture(command: &mut Command, message: &'static str) -> Result<Vec<u8>, Stri
     Ok(output)
 }
 
-fn gh() -> Command {
-    let mut command = Command::new("gh");
+fn configure_gh_environment(command: &mut Command) {
     command
         .env("GH_HOST", "github.com")
         .env("GH_PROMPT_DISABLED", "1")
@@ -57,6 +67,11 @@ fn gh() -> Command {
         .env_remove("GH_DEBUG")
         .env_remove("GH_FORCE_TTY")
         .env_remove("GH_REPO");
+}
+
+fn gh() -> Command {
+    let mut command = Command::new("gh");
+    configure_gh_environment(&mut command);
     command
 }
 
@@ -95,87 +110,206 @@ fn parse_pr_url(url: &str, repository: &str) -> Result<(String, u32), String> {
     Ok((trimmed.into(), number))
 }
 
-fn push_args(remote: &str, spec: &Spec) -> Vec<String> {
-    vec![
-        "-c".into(),
-        "core.hooksPath=/dev/null".into(),
-        "-c".into(),
-        "credential.interactive=never".into(),
-        "push".into(),
-        "--porcelain".into(),
-        "--".into(),
-        remote.into(),
-        format!("{}:refs/heads/{}", spec.commit, spec.branch),
-    ]
+const PR_FIELDS: &str = "{number,html_url,state,head:{ref:.head.ref,sha:.head.sha,repo:.head.repo.full_name},base:{ref:.base.ref,repo:.base.repo.full_name},author:.user.login}";
+
+fn api(method: &str, endpoint: &str) -> Command {
+    let mut command = gh();
+    command.args([
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        method,
+        endpoint,
+    ]);
+    command
+}
+
+fn ref_commit(spec: &Spec, branch: &str) -> Result<String, String> {
+    let endpoint = format!("repos/{}/git/ref/heads/{branch}", spec.repository);
+    let bytes = capture(
+        &mut api("GET", &endpoint),
+        "Could not verify the exact GitHub branch reference",
+    )?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "GitHub returned an invalid branch reference")?;
+    let expected = format!("refs/heads/{branch}");
+    if value["ref"].as_str() != Some(expected.as_str()) || value["object"]["type"] != "commit" {
+        return Err("GitHub did not return the exact requested branch".into());
+    }
+    value["object"]["sha"]
+        .as_str()
+        .filter(|sha| crate::worktrees::valid_commit(sha))
+        .map(str::to_owned)
+        .ok_or_else(|| "GitHub did not return a valid branch commit".into())
+}
+
+fn branch_is_free(spec: &Spec) -> Result<(), String> {
+    let endpoint = format!(
+        "repos/{}/git/matching-refs/heads/{}",
+        spec.repository, spec.branch
+    );
+    let bytes = capture(
+        &mut api("GET", &endpoint),
+        "Could not check the generated branch name",
+    )?;
+    let refs: Vec<Value> = serde_json::from_slice(&bytes)
+        .map_err(|_| "GitHub returned invalid branch availability evidence")?;
+    if !refs.is_empty() {
+        return Err("The generated publication branch is not free; nothing was pushed".into());
+    }
+    Ok(())
 }
 
 fn pr_args(spec: &Spec, body: &str) -> Vec<String> {
     vec![
-        "pr".into(),
-        "create".into(),
-        "--repo".into(),
-        format!("github.com/{}", spec.repository),
-        "--base".into(),
-        spec.base.clone(),
-        "--head".into(),
-        spec.branch.clone(),
-        "--title".into(),
-        spec.title.clone(),
-        "--body".into(),
-        body.into(),
+        "api".into(),
+        "--hostname".into(),
+        "github.com".into(),
+        "--method".into(),
+        "POST".into(),
+        format!("repos/{}/pulls", spec.repository),
+        "-f".into(),
+        format!("base={}", spec.base),
+        "-f".into(),
+        format!("head={}", spec.branch),
+        "-f".into(),
+        format!("title={}", spec.title),
+        "-f".into(),
+        format!("body={body}"),
+        "--jq".into(),
+        PR_FIELDS.into(),
     ]
 }
 
+fn verify_pr(bytes: &[u8], spec: &Spec) -> Result<Published, String> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| "GitHub returned invalid pull request identity evidence")?;
+    let url = value["html_url"]
+        .as_str()
+        .ok_or("GitHub did not report a PR URL")?;
+    let (url, number) = parse_pr_url(url, &spec.repository)?;
+    let same_repo = |field: &Value| {
+        field
+            .as_str()
+            .is_some_and(|repo| repo.eq_ignore_ascii_case(&spec.repository))
+    };
+    if value["number"].as_u64() != Some(u64::from(number))
+        || value["state"] != "open"
+        || value["head"]["ref"].as_str() != Some(spec.branch.as_str())
+        || value["head"]["sha"].as_str() != Some(spec.commit.as_str())
+        || !same_repo(&value["head"]["repo"])
+        || value["base"]["ref"].as_str() != Some(spec.base.as_str())
+        || !same_repo(&value["base"]["repo"])
+        || !value["author"]
+            .as_str()
+            .is_some_and(|login| login.eq_ignore_ascii_case(&spec.account))
+    {
+        return Err(
+            "Observed PR head, base, repository, or author differs from the reviewed publication"
+                .into(),
+        );
+    }
+    Ok(Published {
+        url,
+        number,
+        repository: spec.repository.clone(),
+        branch: spec.branch.clone(),
+        commit: spec.commit.clone(),
+        base: spec.base.clone(),
+        account: spec.account.clone(),
+    })
+}
+
 impl Publisher for GhPublisher {
-    fn publish(&self, checkout: &Path, remote: &str, spec: &Spec) -> Result<Published, String> {
+    fn publish(
+        &self,
+        checkout: &Path,
+        remote: &str,
+        spec: &Spec,
+        stop: &Cancellation,
+    ) -> Result<Published, String> {
         validate_spec(spec)?;
         if !remote_ok(remote) {
             return Err("The reviewed GitHub remote name is invalid".into());
         }
+        stop.check()?;
+        let isolated = transport::IsolatedGit::new(checkout, &spec.commit)?;
         account(&spec.account)?;
-
-        let mut push = Command::new("git");
-        push.current_dir(checkout).args(push_args(remote, spec));
-        capture(
-            &mut push,
-            "GitHub branch push failed; no pull request was created",
-        )?;
-
+        ref_commit(spec, &spec.base)?;
+        branch_is_free(spec)?;
+        stop.check()?;
+        isolated.push(spec)?;
+        // A successful push is not a PR and may not be undone automatically.
+        let partial = || {
+            format!(
+                "Inspect https://github.com/{}/tree/{} for the exact reviewed commit {}.",
+                spec.repository, spec.branch, spec.commit
+            )
+        };
+        if stop.requested() {
+            return Err(format!(
+                "Stopped after the branch push; no PR creation was attempted. {}",
+                partial()
+            ));
+        }
+        account(&spec.account).map_err(|error| {
+            format!(
+                "Branch pushed, account recheck failed: {error}. {}",
+                partial()
+            )
+        })?;
+        let observed = ref_commit(spec, &spec.branch).map_err(|error| {
+            format!(
+                "Branch push completed, but ref verification failed: {error}. {}",
+                partial()
+            )
+        })?;
+        if observed != spec.commit {
+            return Err(format!(
+                "The observed remote branch does not contain the reviewed commit. {}",
+                partial()
+            ));
+        }
+        if stop.requested() {
+            return Err(format!(
+                "Stopped after verified branch push; no PR creation was attempted. {}",
+                partial()
+            ));
+        }
         let body = format!(
             "Created by X from an explicitly reviewed immutable coding artifact.\n\nCommit: {}\n\nX does not merge this pull request automatically.",
             spec.commit
         );
         let bytes = capture(
             gh().args(pr_args(spec, &body)),
-            "The reviewed branch was pushed, but GitHub pull request creation failed",
-        )?;
-        let url =
-            String::from_utf8(bytes).map_err(|_| "GitHub returned an invalid pull request URL")?;
-        let (url, number) = parse_pr_url(&url, &spec.repository)?;
-
-        let observed = crate::github_read::inspect(&spec.repository, number, &spec.account)
-            .map_err(|error| {
-                format!("The pull request was created, but verification failed: {error}")
-            })?;
-        if observed.url != url
-            || observed.state != "OPEN"
-            || observed.head_commit != spec.commit
-            || observed.base != spec.base
-        {
-            return Err(
-                "The pull request was created, but its observed identity does not match the reviewed publication"
-                    .into(),
-            );
+            "The branch was pushed, but PR creation failed or timed out; a PR may have been created",
+        ).map_err(|error| format!("{error}. {}", partial()))?;
+        let created = verify_pr(&bytes, spec).map_err(|error| {
+            format!(
+                "PR creation returned unverified identity: {error}. {}",
+                partial()
+            )
+        })?;
+        let endpoint = format!("repos/{}/pulls/{}", spec.repository, created.number);
+        let observed = capture(
+            api("GET", &endpoint).args(["--jq", PR_FIELDS]),
+            "The PR was created but read-back failed",
+        )
+        .map_err(|error| format!("{error}. Inspect {}.", created.url))?;
+        let verified = verify_pr(&observed, spec).map_err(|error| {
+            format!(
+                "The created PR could not be verified: {error}. Inspect {}.",
+                created.url
+            )
+        })?;
+        if verified != created {
+            return Err(format!(
+                "The created PR identity changed before read-back. Inspect {}.",
+                created.url
+            ));
         }
-        Ok(Published {
-            url,
-            number,
-            repository: spec.repository.clone(),
-            branch: spec.branch.clone(),
-            commit: spec.commit.clone(),
-            base: spec.base.clone(),
-            account: spec.account.clone(),
-        })
+        Ok(verified)
     }
 }
 
@@ -186,14 +320,23 @@ pub fn validate_spec(spec: &Spec) -> Result<(), String> {
     if !account_ok(&spec.account) {
         return Err("Enter the exact GitHub account login".into());
     }
-    if !branch_ok(&spec.base) || !branch_ok(&spec.branch) || spec.base == spec.branch {
+    if !branch_ok(&spec.base)
+        || !branch_ok(&spec.branch)
+        || !spec.branch.starts_with("x/")
+        || spec.base == spec.branch
+    {
         return Err("GitHub base and publication branch names are invalid or identical".into());
     }
     if !crate::worktrees::valid_commit(&spec.commit) {
         return Err("Publication requires one exact full artifact commit".into());
     }
     let title = spec.title.trim();
-    if title.is_empty() || title.chars().count() > 160 || title.chars().any(char::is_control) {
+    if title.is_empty()
+        || title.chars().count() > 160
+        || title.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+    {
         return Err("Pull request title must be 1-160 printable characters".into());
     }
     Ok(())
@@ -220,12 +363,14 @@ fn branch_ok(value: &str) -> bool {
     (1..=120).contains(&value.len())
         && !value.starts_with('-')
         && !value.ends_with('/')
+        && !value.ends_with('.')
         && !value.contains("..")
         && !value.contains("@{")
         && !value.ends_with(".lock")
         && value.split('/').all(|segment| {
             !segment.is_empty()
-                && !matches!(segment, "." | "..")
+                && !segment.starts_with('.')
+                && !segment.ends_with(".lock")
                 && segment
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
@@ -289,38 +434,85 @@ mod tests {
             commit: "a".repeat(40),
             title: "Fix tested behavior".into(),
         };
-        let push = push_args("origin", &spec);
+        let push = transport::push_args(&spec);
+        assert!(
+            push.windows(2)
+                .any(|pair| pair == ["-c", "protocol.https.allow=always"])
+        );
+        assert!(
+            push.windows(2)
+                .any(|pair| pair == ["-c", "credential.helper=!gh auth git-credential"])
+        );
+        assert!(
+            push.iter()
+                .any(|arg| arg == "https://github.com/owner/repo.git")
+        );
         assert_eq!(
-            push,
-            [
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "credential.interactive=never",
-                "push",
-                "--porcelain",
-                "--",
-                "origin",
-                &format!("{}:refs/heads/x/test-deadbeef", "a".repeat(40)),
-            ]
+            push.last().unwrap(),
+            &format!("{}:refs/heads/x/test-deadbeef", "a".repeat(40))
         );
         assert!(!push.iter().any(|arg| arg.contains("force")));
-        assert!(
-            !push
-                .iter()
-                .any(|arg| matches!(arg.as_str(), "sh" | "bash" | "zsh"))
-        );
+        assert!(push.iter().any(|arg| arg == "--no-follow-tags"));
+        assert!(push.iter().any(|arg| arg == "--recurse-submodules=no"));
         let pr = pr_args(&spec, "fixed body");
         assert_eq!(
-            pr[0..4],
-            ["pr", "create", "--repo", "github.com/owner/repo"]
+            pr[0..6],
+            [
+                "api",
+                "--hostname",
+                "github.com",
+                "--method",
+                "POST",
+                "repos/owner/repo/pulls"
+            ]
         );
         assert!(
             pr.windows(2)
-                .any(|pair| pair == ["--head", "x/test-deadbeef"])
+                .any(|pair| pair == ["-f", "head=x/test-deadbeef"])
         );
-        assert!(pr.windows(2).any(|pair| pair == ["--base", "main"]));
+        assert!(pr.windows(2).any(|pair| pair == ["-f", "base=main"]));
         assert!(!pr.iter().any(|arg| arg == "--merge" || arg == "--admin"));
+    }
+
+    #[test]
+    fn pr_readback_binds_repository_branch_commit_base_and_author() {
+        let spec = Spec {
+            repository: "owner/repo".into(),
+            account: "owner".into(),
+            base: "main".into(),
+            branch: "x/test-deadbeef".into(),
+            commit: "a".repeat(40),
+            title: "Fix tested behavior".into(),
+        };
+        let good = serde_json::json!({
+            "number": 42, "html_url": "https://github.com/owner/repo/pull/42",
+            "state": "open",
+            "head": {"ref": spec.branch, "sha": spec.commit, "repo": spec.repository},
+            "base": {"ref": spec.base, "repo": spec.repository},
+            "author": spec.account,
+        });
+        assert_eq!(
+            verify_pr(&serde_json::to_vec(&good).unwrap(), &spec)
+                .unwrap()
+                .number,
+            42
+        );
+        for (path, bad) in [
+            ("/head/repo", "other/repo"),
+            ("/head/ref", "x/other"),
+            ("/head/sha", "wrong"),
+            ("/base/repo", "other/repo"),
+            ("/base/ref", "other"),
+            ("/author", "other"),
+            ("/state", "closed"),
+        ] {
+            let mut changed = good.clone();
+            *changed.pointer_mut(path).unwrap() = serde_json::json!(bad);
+            assert!(
+                verify_pr(&serde_json::to_vec(&changed).unwrap(), &spec).is_err(),
+                "{path}"
+            );
+        }
     }
 
     #[test]

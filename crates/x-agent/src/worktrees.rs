@@ -223,11 +223,39 @@ impl Manager {
         }
         matches.sort();
         matches.dedup();
-        match matches.as_slice() {
-            [name] => Ok(name.clone()),
-            [] => Err("The registered project has no matching GitHub repository URL".into()),
-            _ => Err("More than one Git remote matches that repository; choose a unique project remote first".into()),
+        let name = match matches.as_slice() {
+            [name] => name,
+            [] => return Err("The registered project has no matching GitHub repository URL".into()),
+            _ => return Err("More than one Git remote matches that repository; choose a unique project remote first".into()),
+        };
+        // Check both effective fetch and push routes; a pushurl or insteadOf
+        // mapping must not silently redirect the exact reviewed repository.
+        for args in [
+            vec!["remote", "get-url", "--all", name.as_str()],
+            vec!["remote", "get-url", "--push", "--all", name.as_str()],
+        ] {
+            let urls = git(&project.root, &args)
+                .map_err(|_| "Could not resolve the reviewed remote's effective destination")?;
+            let mut urls = urls.lines();
+            let matches = urls.next().is_some_and(|url| {
+                [
+                    "https://github.com/",
+                    "git@github.com:",
+                    "ssh://git@github.com/",
+                ]
+                .into_iter()
+                .find_map(|prefix| url.strip_prefix(prefix))
+                .is_some_and(|slug| {
+                    slug.strip_suffix(".git")
+                        .unwrap_or(slug)
+                        .eq_ignore_ascii_case(repository)
+                })
+            });
+            if !matches || urls.next().is_some() {
+                return Err("The project's effective Git remote destination does not uniquely match the reviewed GitHub repository".into());
+            }
         }
+        Ok(name.clone())
     }
 
     pub(crate) fn has_ancestor(

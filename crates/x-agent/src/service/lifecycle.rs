@@ -73,6 +73,19 @@ impl Service {
         finish_locked(self.lock(), phase, error, summary, changed);
     }
 
+    /// Verified network effects are facts even if Stop arrived while the
+    /// remote request was in flight. Keep the observed PR URL and completion.
+    pub(super) fn finish_published(&self, summary: String) {
+        finish_locked_with_stop_policy(
+            self.lock(),
+            Phase::Completed,
+            None,
+            Some(summary),
+            None,
+            false,
+        );
+    }
+
     /// Emergency Stop: discard foreground work and request every owned run to stop.
     pub fn cancel(&self) {
         self.cancel_foreground();
@@ -277,13 +290,24 @@ pub(super) fn cancel_task_locked(state: &mut State) {
 }
 
 fn finish_locked(
-    mut s: MutexGuard<'_, State>,
+    s: MutexGuard<'_, State>,
     phase: Phase,
     error: Option<String>,
     summary: Option<String>,
     changed: Option<Vec<String>>,
 ) {
-    let phase = if s.stop.requested() && phase == Phase::Completed {
+    finish_locked_with_stop_policy(s, phase, error, summary, changed, true);
+}
+
+fn finish_locked_with_stop_policy(
+    mut s: MutexGuard<'_, State>,
+    phase: Phase,
+    error: Option<String>,
+    summary: Option<String>,
+    changed: Option<Vec<String>>,
+    stop_overrides_completion: bool,
+) {
+    let phase = if stop_overrides_completion && s.stop.requested() && phase == Phase::Completed {
         Phase::Cancelled
     } else {
         phase

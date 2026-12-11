@@ -502,6 +502,8 @@ impl DesktopExecutor {
                 .project_task
                 .as_ref()
                 .map(|started| started.readiness.as_str()),
+            project_task: resolved.project_task.as_ref(),
+            project_processes: self.project_processes.as_deref(),
             launched: AtomicBool::new(false),
             consumed: AtomicBool::new(false),
             grants: &self.grants,
@@ -674,6 +676,8 @@ struct NodeHost<'a> {
     acquire: &'a AcquireInput,
     target: Option<&'a WinInfo>,
     loopback: Option<&'a str>,
+    project_task: Option<&'a ProjectTaskStarted>,
+    project_processes: Option<&'a ProjectProcessManager>,
     launched: AtomicBool,
     consumed: AtomicBool,
     grants: &'a Grants,
@@ -719,10 +723,19 @@ impl NodeHost<'_> {
                 return Err("An app window appeared before dispatch; nothing was launched".into());
             }
             self.stop.check()?;
-            let result = self
-                .inner
-                .execute_action_scoped(action, self.stop)
-                .map(ExecutionOutcome::checked)?;
+            let dispatch = || self.inner.execute_action_scoped(action, self.stop);
+            let result = if proof_bound_loopback {
+                let manager = self
+                    .project_processes
+                    .ok_or("Project process manager is unavailable")?;
+                let proof = self
+                    .project_task
+                    .ok_or("Project task output is unavailable")?;
+                manager.with_live_endpoint(proof, self.stop, dispatch)
+            } else {
+                dispatch()
+            }
+            .map(ExecutionOutcome::checked)?;
             if result.state != tools::EffectState::Failed {
                 self.launched.store(true, Ordering::SeqCst);
             }
