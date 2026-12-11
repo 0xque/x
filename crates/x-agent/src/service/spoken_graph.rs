@@ -82,7 +82,10 @@ fn target_producer<'a>(
     })
 }
 
-fn clauses_from_utterance(input: &str) -> Option<Vec<Clause>> {
+fn clauses_from_utterance(
+    input: &str,
+    rules: &dyn Fn(&str) -> Option<Vec<Action>>,
+) -> Option<Vec<Clause>> {
     let content = tools::strip_wake_word(input);
     let parts = tools::sequence::split_steps(&content)?;
     if parts.len() < 2 || parts.len() > tools::MAX_STEPS {
@@ -92,7 +95,7 @@ fn clauses_from_utterance(input: &str) -> Option<Vec<Clause>> {
         .into_iter()
         .map(|part| {
             let command = tools::sequence::imperative(&part);
-            let mut actions = tools::plan_rules(command)?;
+            let mut actions = rules(command)?;
             if actions.len() != 1 {
                 return None;
             }
@@ -176,12 +179,20 @@ fn recent_file_graph(action: &Action) -> Result<Option<Graph>, String> {
 }
 
 pub(super) fn compile(input: &str, planned: &[Action]) -> Result<Option<Graph>, String> {
+    compile_with(input, planned, &tools::plan_rules)
+}
+
+pub(crate) fn compile_with(
+    input: &str,
+    planned: &[Action],
+    rules: &dyn Fn(&str) -> Option<Vec<Action>>,
+) -> Result<Option<Graph>, String> {
     if let [action] = planned
         && let Some(graph) = recent_file_graph(action)?
     {
         return Ok(Some(graph));
     }
-    let clauses = clauses_from_utterance(input)
+    let clauses = clauses_from_utterance(input, rules)
         .or_else(|| clauses_from_actions(planned))
         .unwrap_or_default();
     if clauses.len() < 2 {

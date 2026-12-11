@@ -343,7 +343,7 @@ pub fn installed(name: &str) -> Option<Entry> {
     installed_in(name, &load())
 }
 
-fn installed_in(name: &str, entries: &[Entry]) -> Option<Entry> {
+pub(crate) fn installed_in(name: &str, entries: &[Entry]) -> Option<Entry> {
     let name = normalize(name);
     if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
         return None;
