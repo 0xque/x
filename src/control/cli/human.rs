@@ -132,6 +132,15 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
             .to_string()
     };
     let mut out = format!("X: {}\n", text(snapshot, "phase"));
+    if let Some(count) = snapshot
+        .get("unseen_timer_notices")
+        .and_then(Value::as_u64)
+        .filter(|count| *count > 0)
+    {
+        out.push_str(&format!(
+            "Unseen elapsed timers ({count}). Run `hex agent timer-inbox` to review.\n"
+        ));
+    }
     if let Some(outcome) = snapshot.get("action_outcome").and_then(Value::as_str) {
         out.push_str(&format!("Effect outcome: {outcome}\n"));
     }
@@ -161,6 +170,14 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
                     .map_or_else(|| text(step, "status"), str::to_string),
                 text(step, "title")
             ));
+            if step.pointer("/request/capability").and_then(Value::as_str)
+                == Some("timer.mark_seen")
+                && text(step, "status") == "pending"
+            {
+                for name in text(step, "detail").lines() {
+                    out.push_str(&format!("    {name}\n"));
+                }
+            }
         }
         if text(task, "phase") == "awaiting_approval"
             && !snapshot

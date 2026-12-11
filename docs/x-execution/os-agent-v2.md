@@ -449,6 +449,14 @@ tracked against the system clock and recorded before the running service
 reports it. Linux desktop notifications use the existing setting and omit
 timer names. The timer list remains available after restart.
 
+`timer.inbox` reads durable elapsed receipts. `hex agent timer-inbox` can
+read while a foreground task is active, and the control status exposes an
+unseen count. `timer.mark_seen` requires explicit approval for an exact
+cohort of receipt IDs, names and deadlines. A stale review refuses the
+whole write. Receipts that elapsed after review stay unseen. Old receipts
+reported through the activity feed enter the inbox as unseen. The bounded
+store can reclaim seen receipts to make room for a new timer.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

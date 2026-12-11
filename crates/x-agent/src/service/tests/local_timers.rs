@@ -149,6 +149,8 @@ fn timer_intents_are_private_standalone_and_never_deserialized_as_model_actions(
         "start a timer named My Label for 25 hours",
         "start a timer named My Label for 0 seconds",
         "list timers then open Firefox",
+        "mark elapsed timers seen then open Firefox",
+        "open firefox then list elapsed timers",
         "open firefox then cancel timer My Label",
     ] {
         assert!(!service.needs_model(phrase));
@@ -172,4 +174,51 @@ fn timer_intents_are_private_standalone_and_never_deserialized_as_model_actions(
     );
     assert!(!path.exists());
     assert!(launcher.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn inbox_is_read_only_during_review_and_acknowledges_only_the_reviewed_receipts() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("timers");
+    let (service, launcher) = configured(&path);
+    complete(&service, "start a timer named Tea for 1 second");
+    thread::sleep(Duration::from_millis(1050));
+    let read = complete(&service, "list elapsed timers");
+    assert_eq!(read.action_outcome, Some(ActionCompletion::Observed));
+    assert_eq!(service.unseen_timer_count().unwrap(), 1);
+    let task = service
+        .plan_spoken("mark elapsed timers seen", Mode::Actions)
+        .unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    assert_eq!(task.steps[0].detail, "Tea");
+    assert!(service.timer_inbox().unwrap().contains("Tea"));
+    assert_eq!(service.snapshot(0).task.unwrap().id, task.id);
+    assert_eq!(service.unseen_timer_count().unwrap(), 1);
+
+    // Another expiry is neither part of this review nor consumed by approval.
+    service
+        .timer_store()
+        .unwrap()
+        .start("Coffee", 1, &Cancellation::default())
+        .unwrap();
+    thread::sleep(Duration::from_millis(1050));
+    service.approve(task.id).unwrap();
+    let approved = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(approved.action_outcome, Some(ActionCompletion::Confirmed));
+    assert_eq!(service.unseen_timer_count().unwrap(), 1);
+    let inbox = service.timer_inbox().unwrap();
+    assert!(inbox.contains("Coffee"));
+    assert!(!inbox.contains("Tea"));
+    assert!(listing(&service).contains("Tea · elapsed, seen"));
+    assert_eq!(service.poll_timer_expiry().unwrap(), 1);
+    assert_eq!(service.poll_timer_expiry().unwrap(), 0);
+    assert!(launcher.launched.lock().unwrap().is_empty());
+    service.clear_completed_activity();
+    drop(service);
+
+    let (restarted, _) = configured(&path);
+    assert_eq!(restarted.unseen_timer_count().unwrap(), 1);
+    assert_eq!(restarted.poll_timer_expiry().unwrap(), 0);
+    assert!(restarted.timer_inbox().unwrap().contains("Coffee"));
+    assert!(!restarted.timer_inbox().unwrap().contains("Tea"));
 }

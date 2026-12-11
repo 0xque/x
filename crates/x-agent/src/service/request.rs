@@ -25,7 +25,7 @@ pub(super) struct ActionRequest {
     pub(super) metadata: RequestMetadata,
     pub(super) action: Action,
     pub(super) close_target: Option<CloseTarget>,
-    pub(super) timer_target: Option<uuid::Uuid>,
+    pub(super) timer_review: Option<super::timers::Review>,
     pub(super) reference_expires: Option<std::time::Instant>,
 }
 
@@ -52,11 +52,25 @@ impl ActionRequest {
                 std::time::Instant::now() + crate::context::references::WINDOW_REFERENCE_TTL
             }),
             close_target,
-            timer_target: None,
+            timer_review: None,
         }
     }
 
+    pub(super) fn review_detail(&self) -> String {
+        if let Some(super::timers::Review::MarkSeen(receipts)) = &self.timer_review {
+            let names = receipts
+                .iter()
+                .map(|receipt| receipt.name.as_str())
+                .collect::<Vec<_>>();
+            return names.join("\n");
+        }
+        String::new()
+    }
+
     pub(super) fn title(&self) -> String {
+        if let Some(super::timers::Review::MarkSeen(receipts)) = &self.timer_review {
+            return format!("Mark {} elapsed timer notices seen", receipts.len());
+        }
         if let Some(label) = self.close_target.as_ref().and_then(CloseTarget::label) {
             if matches!(
                 self.action,
