@@ -222,3 +222,237 @@ fn inbox_is_read_only_during_review_and_acknowledges_only_the_reviewed_receipts(
     assert!(restarted.timer_inbox().unwrap().contains("Coffee"));
     assert!(!restarted.timer_inbox().unwrap().contains("Tea"));
 }
+
+fn schedule_time(deadline_ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(i64::try_from(deadline_ms).unwrap())
+        .unwrap()
+        .format("%Y-%m-%d %H:%M:%S %:z")
+        .to_string()
+}
+
+#[test]
+fn spoken_reminder_expires_during_restart_and_stays_in_local_inbox() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("timers");
+    let (service, launcher) = configured(&path);
+    service.set_trust_actions(true);
+    let when = (crate::timers::now_ms().unwrap() + 2200).div_ceil(1000) * 1000;
+    let text = format!(
+        "schedule a reminder named Private Fixture at {}",
+        schedule_time(when)
+    );
+    let schedule = service.plan_spoken(&text, Mode::Actions).unwrap();
+    assert_eq!(schedule.phase, Phase::AwaitingApproval);
+    assert_eq!(
+        schedule.steps[0].request.as_ref().unwrap().capability,
+        "reminder.schedule"
+    );
+    service.approve_if_automatic(schedule.id).unwrap();
+    assert!(!path.exists());
+    service.approve(schedule.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |snapshot| !snapshot.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    assert!(launcher.launched.lock().unwrap().is_empty());
+    assert!(path.join("reminders.json").is_file());
+    assert!(!path.join("timers.json").exists());
+    drop(service);
+
+    let left = when.saturating_sub(crate::timers::now_ms().unwrap());
+    thread::sleep(Duration::from_millis(left + 35));
+    let (service, _) = configured(&path);
+    assert_eq!(service.poll_reminder_due().unwrap(), 1);
+    assert_eq!(service.poll_reminder_due().unwrap(), 0);
+    assert_eq!(service.poll_timer_expiry().unwrap(), 0);
+    assert_eq!(service.unseen_reminder_count().unwrap(), 1);
+    assert_eq!(service.unseen_timer_count().unwrap(), 0);
+    let events = service.snapshot(0).events;
+    assert_eq!(events.len(), 1);
+    assert!(events[0].text.contains("reminder(s) due"));
+    assert!(!events[0].text.contains("Private Fixture"));
+
+    let approval = service
+        .plan_spoken("mark due reminders seen", Mode::Actions)
+        .unwrap();
+    assert!(
+        approval.steps[0]
+            .detail
+            .starts_with("Private Fixture · due ")
+    );
+    assert!(approval.steps[0].detail.ends_with("UTC"));
+    assert!(
+        service
+            .reminder_inbox()
+            .unwrap()
+            .contains("Private Fixture")
+    );
+    assert_eq!(service.snapshot(0).task.unwrap().id, approval.id);
+    let store = service.timer_store().unwrap().reminders();
+    store
+        .schedule(
+            "Late Fixture",
+            crate::timers::now_ms().unwrap() + 300,
+            &Cancellation::default(),
+        )
+        .unwrap();
+    thread::sleep(Duration::from_millis(340));
+    service.approve(approval.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |snapshot| !snapshot.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    let listed = complete(&service, "list reminders").task.unwrap();
+    assert!(
+        listed.steps[0]
+            .execution
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("· seen")
+    );
+    drop(service);
+
+    let (restarted, _) = configured(&path);
+    let inbox = restarted.reminder_inbox().unwrap();
+    assert!(inbox.contains("Late Fixture"));
+    assert!(!inbox.contains("Private Fixture"));
+    let due = complete(&restarted, "list due reminders");
+    assert_eq!(due.action_outcome, Some(ActionCompletion::Observed));
+    assert!(
+        due.task.unwrap().steps[0]
+            .execution
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Late Fixture")
+    );
+}
+
+#[test]
+fn reschedule_keeps_identity_and_cancellation_refuses_a_changed_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("timers");
+    let (service, _) = configured(&path);
+    let first = schedule_time(crate::timers::now_ms().unwrap() + 600_000);
+    let second = schedule_time(crate::timers::now_ms().unwrap() + 900_000);
+    let third = schedule_time(crate::timers::now_ms().unwrap() + 1_200_000);
+    assert_eq!(
+        complete(
+            &service,
+            &format!("schedule a reminder named Tea at {first}")
+        )
+        .action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    let store = service.timer_store().unwrap().reminders();
+    let original = store
+        .pending("tea", crate::timers::now_ms().unwrap())
+        .unwrap();
+    assert_eq!(
+        complete(
+            &service,
+            &format!("schedule a reminder named tea at {second}")
+        )
+        .phase,
+        Phase::Failed
+    );
+    let update = service
+        .plan_spoken(
+            &format!("reschedule reminder TEA to {second}"),
+            Mode::Actions,
+        )
+        .unwrap();
+    assert!(update.steps[0].title.contains("UTC"));
+    assert!(update.steps[0].title.contains(&second));
+    service.approve(update.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.action_outcome, Some(ActionCompletion::Confirmed));
+    let updated = store
+        .pending("tea", crate::timers::now_ms().unwrap())
+        .unwrap();
+    assert_eq!(original.id, updated.id);
+    assert_eq!(
+        updated.deadline_ms,
+        crate::timers::reminder_deadline(&second).unwrap()
+    );
+    assert!(
+        store
+            .reschedule(
+                &original,
+                crate::timers::reminder_deadline(&third).unwrap(),
+                &Cancellation::default()
+            )
+            .is_err()
+    );
+
+    let cancel = service
+        .plan_spoken("cancel reminder tea", Mode::Actions)
+        .unwrap();
+    store
+        .reschedule(
+            &updated,
+            crate::timers::reminder_deadline(&third).unwrap(),
+            &Cancellation::default(),
+        )
+        .unwrap();
+    service.approve(cancel.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |snapshot| !snapshot.phase.is_busy()).phase,
+        Phase::Failed
+    );
+    assert_eq!(
+        complete(&service, "cancel reminder tea").action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    assert!(
+        store
+            .pending("tea", crate::timers::now_ms().unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn invalid_and_compound_reminders_keep_their_contents_local() {
+    struct NoModel;
+    impl Planner for NoModel {
+        fn plan(&self, _text: &str, _smart: bool) -> Result<tools::Reply, String> {
+            panic!("local reminder intent reached the remote planner")
+        }
+        fn name(&self) -> String {
+            "fixture".into()
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("timers");
+    let (service, launcher) = configured(&path);
+    service.set_planner(Some(Arc::new(NoModel)));
+    for phrase in [
+        "remind me to keep a private fixture tomorrow",
+        "schedule a reminder named Fixture at 2027-11-07 01:30",
+        "open Firefox then schedule a reminder named \"private payload",
+        "open Firefox then list due reminders",
+        "cancel reminder Fixture then open Firefox",
+        "schedule a reminder named Fixture at 2000-01-01 12:00 +00:00",
+        "schedule a reminder named Fixture at 2090-01-01 12:00 +00:00",
+    ] {
+        assert!(!service.needs_model(phrase));
+        assert!(service.plan_smart(phrase).is_err(), "{phrase}");
+    }
+    assert!(service.plan("list reminders", Mode::Work).is_err());
+    assert!(
+        service
+            .preview_ambient_command("list due reminders")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        tools::parse_plan_json(
+            r#"{"steps":[{"kind":"timer","command":{"operation":"reminder_inbox"}}]}"#
+        )
+        .is_err()
+    );
+    assert!(!path.exists());
+    assert!(launcher.launched.lock().unwrap().is_empty());
+}

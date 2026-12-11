@@ -18,6 +18,7 @@ const MAX_BYTES: u64 = 64 * 1024;
 const MAX_SECONDS: u32 = 86_400;
 const STATE: &str = "timers.json";
 const LOCK: &str = "timers.lock";
+const MAX_AHEAD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
 
 /// Only the deterministic local router constructs these requests.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -28,6 +29,12 @@ pub enum Command {
     Inbox,
     MarkSeen,
     Cancel { name: String },
+    Schedule { name: String, when: String },
+    Reschedule { name: String, when: String },
+    ListReminders,
+    ReminderInbox,
+    MarkRemindersSeen,
+    CancelReminder { name: String },
 }
 
 impl Command {
@@ -39,8 +46,13 @@ impl Command {
                     return Err("Timer duration must be 1 second to 24 hours".into());
                 }
             }
-            Self::Cancel { name } => validate_name(name)?,
+            Self::Schedule { name, when } | Self::Reschedule { name, when } => {
+                validate_name(name)?;
+                reminder_deadline(when)?;
+            }
+            Self::Cancel { name } | Self::CancelReminder { name } => validate_name(name)?,
             Self::List | Self::Inbox | Self::MarkSeen => (),
+            Self::ListReminders | Self::ReminderInbox | Self::MarkRemindersSeen => (),
         }
         Ok(())
     }
@@ -54,8 +66,64 @@ impl Command {
             Self::Inbox => "List elapsed timers".into(),
             Self::MarkSeen => "Mark elapsed timers seen".into(),
             Self::Cancel { name } => format!("Cancel timer {name:?}"),
+            Self::Schedule { name, when } => format!("Schedule reminder {name:?} at {when}"),
+            Self::Reschedule { name, when } => format!("Reschedule reminder {name:?} to {when}"),
+            Self::ListReminders => "List reminders".into(),
+            Self::ReminderInbox => "List due reminders".into(),
+            Self::MarkRemindersSeen => "Mark due reminders seen".into(),
+            Self::CancelReminder { name } => format!("Cancel reminder {name:?}"),
         }
     }
+
+    pub(crate) fn is_reminder(&self) -> bool {
+        matches!(
+            self,
+            Self::Schedule { .. }
+                | Self::Reschedule { .. }
+                | Self::ListReminders
+                | Self::ReminderInbox
+                | Self::MarkRemindersSeen
+                | Self::CancelReminder { .. }
+        )
+    }
+}
+
+pub(crate) fn reminder_deadline(when: &str) -> Result<u64, String> {
+    use chrono::DateTime;
+    // An explicit date, clock time and offset remove DST and timezone guesses.
+    let invalid = "Use YYYY-MM-DD HH:MM +HH:MM with a numeric UTC offset; seconds are optional";
+    let format = match when.len() {
+        23 => "%Y-%m-%d %H:%M %:z",
+        26 => "%Y-%m-%d %H:%M:%S %:z",
+        _ => return Err(invalid.into()),
+    };
+    if !when.is_ascii() {
+        return Err(invalid.into());
+    }
+    let parsed = DateTime::parse_from_str(when, format).map_err(|_| invalid.to_owned())?;
+    if parsed.format(format).to_string() != when || parsed.timestamp_subsec_millis() != 0 {
+        return Err(invalid.into());
+    }
+    u64::try_from(parsed.timestamp_millis()).map_err(|_| invalid.into())
+}
+
+pub(crate) fn check_reminder_deadline(deadline_ms: u64, now: u64) -> Result<(), String> {
+    if deadline_ms <= now || deadline_ms - now > MAX_AHEAD_MS {
+        return Err("Choose a future reminder time within the next 366 days".into());
+    }
+    Ok(())
+}
+
+fn reminder_datetime(deadline_ms: u64) -> Option<chrono::DateTime<chrono::Utc>> {
+    i64::try_from(deadline_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+}
+
+pub(crate) fn reminder_time(deadline_ms: u64) -> Result<String, String> {
+    reminder_datetime(deadline_ms)
+        .map(|value| value.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .ok_or_else(|| "Stored reminder time is out of range".into())
 }
 
 fn validate_name(name: &str) -> Result<(), String> {
@@ -137,17 +205,60 @@ pub(crate) struct Receipt {
     pub(crate) deadline_ms: u64,
 }
 
+impl From<&Timer> for Receipt {
+    fn from(timer: &Timer) -> Self {
+        Self {
+            id: timer.id,
+            name: timer.name.clone(),
+            deadline_ms: timer.deadline_ms,
+        }
+    }
+}
+
+impl Receipt {
+    fn matches(&self, timer: &Timer) -> bool {
+        timer.id == self.id && timer.name == self.name && timer.deadline_ms == self.deadline_ms
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Store {
     directory: PathBuf,
+    reminders: bool,
 }
 
 impl Store {
     pub(crate) fn new(directory: PathBuf) -> Self {
-        Self { directory }
+        Self {
+            directory,
+            reminders: false,
+        }
+    }
+
+    pub(crate) fn reminders(&self) -> Self {
+        Self {
+            directory: self.directory.clone(),
+            reminders: true,
+        }
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.directory.join(if self.reminders {
+            "reminders.json"
+        } else {
+            STATE
+        })
+    }
+
+    fn noun(&self) -> &'static str {
+        if self.reminders { "reminder" } else { "timer" }
     }
 
     pub(crate) fn running_id(&self, name: &str, now: u64) -> Result<Uuid, String> {
+        Ok(self.pending(name, now)?.id)
+    }
+
+    pub(crate) fn pending(&self, name: &str, now: u64) -> Result<Receipt, String> {
         validate_name(name)?;
         let key = name.to_lowercase();
         self.read()?
@@ -158,8 +269,14 @@ impl Store {
                     && timer.deadline_ms > now
                     && timer.name.to_lowercase() == key
             })
-            .map(|timer| timer.id)
-            .ok_or_else(|| format!("No running timer named {name:?}"))
+            .map(Receipt::from)
+            .ok_or_else(|| {
+                if self.reminders {
+                    format!("No pending reminder named {name:?}")
+                } else {
+                    format!("No running timer named {name:?}")
+                }
+            })
     }
 
     pub(crate) fn start(
@@ -173,7 +290,68 @@ impl Store {
             seconds,
         }
         .validate()?;
+        self.insert(name, stop, |now| {
+            now.checked_add(u64::from(seconds) * 1000)
+                .ok_or_else(|| "Timer deadline is out of range".into())
+        })
+    }
+
+    pub(crate) fn schedule(
+        &self,
+        name: &str,
+        deadline_ms: u64,
+        stop: &Cancellation,
+    ) -> Result<(), String> {
+        validate_name(name)?;
+        self.insert(name, stop, |now| {
+            check_reminder_deadline(deadline_ms, now)?;
+            Ok(deadline_ms)
+        })
+    }
+
+    pub(crate) fn reschedule(
+        &self,
+        receipt: &Receipt,
+        deadline_ms: u64,
+        stop: &Cancellation,
+    ) -> Result<(), String> {
         self.update(stop, |data, now| {
+            check_reminder_deadline(deadline_ms, now)?;
+            let exact = data
+                .timers
+                .iter_mut()
+                .find(|timer| timer.state == State::Running && receipt.matches(timer))
+                .ok_or("The reviewed reminder expired or changed. Review it again.")?;
+            exact.deadline_ms = deadline_ms;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn cancel_reminder(
+        &self,
+        receipt: &Receipt,
+        stop: &Cancellation,
+    ) -> Result<(), String> {
+        self.update(stop, |data, _| {
+            let index = data
+                .timers
+                .iter()
+                .position(|timer| timer.state == State::Running && receipt.matches(timer))
+                .ok_or("The reviewed reminder expired or changed. Review it again.")?;
+            data.timers.remove(index);
+            Ok(())
+        })
+    }
+
+    fn insert(
+        &self,
+        name: &str,
+        stop: &Cancellation,
+        deadline: impl FnOnce(u64) -> Result<u64, String>,
+    ) -> Result<(), String> {
+        self.update(stop, |data, now| {
+            let deadline_ms = deadline(now)?;
+            let noun = self.noun();
             let running = data
                 .timers
                 .iter()
@@ -183,24 +361,19 @@ impl Store {
                 .clone()
                 .any(|timer| timer.name.to_lowercase() == key)
             {
-                return Err(format!("A timer named {name:?} is already running"));
+                return Err(format!("A {noun} named {name:?} is already running"));
             }
             if running.count() >= MAX_RUNNING {
-                return Err("Too many running timers".into());
+                return Err(format!("Too many pending {noun}s"));
             }
             if data.timers.len() >= MAX_RECORDS {
                 let index = data
                     .timers
                     .iter()
                     .position(|timer| timer.state == State::Seen)
-                    .ok_or(
-                        "Timer storage is full. Review and mark elapsed timers seen to make room.",
-                    )?;
+                    .ok_or_else(|| format!("Local {noun} storage is full. Review and mark due entries seen to make room."))?;
                 data.timers.remove(index);
             }
-            let deadline_ms = now
-                .checked_add(u64::from(seconds) * 1000)
-                .ok_or("Timer deadline is out of range")?;
             data.timers.push(Timer {
                 id: Uuid::new_v4(),
                 name: name.into(),
@@ -217,7 +390,9 @@ impl Store {
                 .timers
                 .iter()
                 .position(|timer| timer.id == id && timer.state == State::Running)
-                .ok_or("The reviewed timer has already ended or changed")?;
+                .ok_or_else(|| {
+                    format!("The reviewed {} has already ended or changed", self.noun())
+                })?;
             data.timers.remove(index);
             Ok(())
         })
@@ -248,18 +423,41 @@ impl Store {
             .join("\n"))
     }
 
+    pub(crate) fn list_reminders(&self, now: u64) -> Result<String, String> {
+        let mut data = self.read()?;
+        data.mark_due(now);
+        data.timers
+            .sort_by_key(|item| (item.state != State::Running, item.deadline_ms));
+        if data.timers.is_empty() {
+            return Ok("No local reminders".into());
+        }
+        let lines = data
+            .timers
+            .iter()
+            .map(|item| {
+                let status = match item.state {
+                    State::Running => "scheduled",
+                    State::Seen => "seen",
+                    State::Due | State::Reported => "due",
+                };
+                Ok(format!(
+                    "{} · {} · {status}",
+                    item.name,
+                    reminder_time(item.deadline_ms)?
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(lines.join("\n"))
+    }
+
     pub(crate) fn inbox(&self, now: u64) -> Result<Vec<Receipt>, String> {
         let mut data = self.read()?;
         data.mark_due(now);
         let mut receipts: Vec<_> = data
             .timers
-            .into_iter()
+            .iter()
             .filter(|timer| timer.state.unseen())
-            .map(|timer| Receipt {
-                id: timer.id,
-                name: timer.name,
-                deadline_ms: timer.deadline_ms,
-            })
+            .map(Receipt::from)
             .collect();
         receipts.sort_by_key(|receipt| std::cmp::Reverse(receipt.deadline_ms));
         Ok(receipts)
@@ -273,17 +471,16 @@ impl Store {
         self.update(stop, |data, _| {
             if receipts.is_empty()
                 || receipts.iter().any(|receipt| {
-                    !data.timers.iter().any(|timer| {
-                        timer.id == receipt.id
-                            && timer.name == receipt.name
-                            && timer.deadline_ms == receipt.deadline_ms
-                            && timer.state.unseen()
-                    })
+                    !data
+                        .timers
+                        .iter()
+                        .any(|timer| receipt.matches(timer) && timer.state.unseen())
                 })
             {
-                return Err(
-                    "The reviewed timer inbox changed. Review the current inbox again.".into(),
-                );
+                return Err(format!(
+                    "The reviewed {} inbox changed. Review the current inbox again.",
+                    self.noun()
+                ));
             }
             for timer in &mut data.timers {
                 if receipts.iter().any(|receipt| receipt.id == timer.id) {
@@ -319,7 +516,7 @@ impl Store {
         if !self.check_directory()? {
             return Ok(Data::empty());
         }
-        let file = match open_file(&self.directory.join(STATE), false) {
+        let file = match open_file(&self.state_path(), false) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Data::empty()),
             Err(error) => return Err(format!("Cannot open timer state: {error}")),
@@ -342,6 +539,7 @@ impl Store {
             if state.version == 1 && timer.state == State::Seen
                 || timer.id.is_nil()
                 || timer.deadline_ms == 0
+                || self.reminders && reminder_datetime(timer.deadline_ms).is_none()
                 || !ids.insert(timer.id)
                 || timer.state == State::Running && !running.insert(timer.name.to_lowercase())
             {
@@ -391,7 +589,12 @@ impl Store {
                 .map_err(|error| format!("Cannot create timer storage: {error}"))?;
             self.check_directory()?;
         }
-        let lock = open_file(&self.directory.join(LOCK), true)
+        let lock_path = self.directory.join(if self.reminders {
+            "reminders.lock"
+        } else {
+            LOCK
+        });
+        let lock = open_file(&lock_path, true)
             .map_err(|error| format!("Cannot open timer lock: {error}"))?;
         let started = Instant::now();
         loop {
@@ -441,7 +644,7 @@ impl Store {
             .and_then(|_| file.as_file().sync_all())
             .map_err(|error| format!("Cannot save timer state: {error}"))?;
         stop.check()?;
-        file.persist(self.directory.join(STATE))
+        file.persist(self.state_path())
             .map_err(|_| "Cannot publish timer state")?;
         #[cfg(unix)]
         File::open(&self.directory)
@@ -503,6 +706,23 @@ pub(crate) fn format_inbox(receipts: &[Receipt], now: u64) -> String {
         .join("\n")
 }
 
+pub(crate) fn format_reminder_inbox(receipts: &[Receipt]) -> Result<String, String> {
+    if receipts.is_empty() {
+        return Ok("No unseen due reminders".into());
+    }
+    let lines = receipts
+        .iter()
+        .map(|receipt| {
+            Ok(format!(
+                "{} · due {}",
+                receipt.name,
+                reminder_time(receipt.deadline_ms)?
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(lines.join("\n"))
+}
+
 fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     if minutes == 0 {
@@ -515,6 +735,23 @@ fn duration(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reminder_offsets_distinguish_the_repeated_local_hour() {
+        let earlier = reminder_deadline("2026-11-01 01:30 -04:00").unwrap();
+        let later = reminder_deadline("2026-11-01 01:30 -05:00").unwrap();
+        assert_eq!(later - earlier, 3_600_000);
+        assert_eq!(reminder_time(later).unwrap(), "2026-11-01 06:30:00 UTC");
+        for invalid in [
+            "2026-11-01 01:30",
+            "2026-11-01 01:30 -00:00",
+            "2026-11-01 01:30 +25:00",
+            "2026-02-30 01:30 +05:30",
+            "2026-11-01 01:30:60 +00:00",
+        ] {
+            assert!(reminder_deadline(invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn old_reported_records_are_unseen_and_only_seen_history_can_make_room() {

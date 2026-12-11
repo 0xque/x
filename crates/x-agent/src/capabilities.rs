@@ -4,6 +4,12 @@
 //! descriptor before it compiles. Execution still occurs only through the existing
 //! typed handlers; catalog metadata never grants authority or bypasses policy.
 
+mod schedule;
+
+use schedule::{
+    LOCAL_SCHEDULE_READ, LOCAL_SCHEDULE_WRITE, REMINDER_NAME, REMINDER_SCHEDULE_PARAMETERS,
+};
+
 use serde::Serialize;
 
 use crate::browser_tab::Op as Tab;
@@ -33,6 +39,7 @@ pub enum ParameterKind {
     ScopedDirectory,
     FileExtension,
     TimePeriod,
+    OffsetDateTime,
     ProjectRef,
     TaskRef,
     RunRef,
@@ -1179,15 +1186,7 @@ registry! {
         example: "start a timer named tea for 5 minutes",
         parameters: &[Parameter { name: "name", kind: ParameterKind::Text, description: "Local timer name" }, Parameter { name: "duration", kind: ParameterKind::TimePeriod, description: "1 second to 24 hours" }],
         outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
-        risk: Risk::Consequential,
-        permissions: &[Requirement::LocalTimers],
-        platforms: ALL,
-        handler: Handler::NativeAction,
-        verification: Verification::OwnedFileWrite,
-        cancellation: Cancellation::Cooperative,
-        timeout_secs: 5,
-        undo: Undo::None,
-        preconditions: "An active X service with configured owner-local timer storage.",
+        ..LOCAL_SCHEDULE_WRITE
     };
     LIST_TIMERS: Action::Timer { command: crate::timers::Command::List } => Capability {
         id: "timer.list",
@@ -1197,15 +1196,7 @@ registry! {
         example: "list timers",
         parameters: &[],
         outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
-        risk: Risk::Safe,
-        permissions: &[Requirement::LocalTimers],
-        platforms: ALL,
-        handler: Handler::NativeAction,
-        verification: Verification::Observation,
-        cancellation: Cancellation::Cooperative,
-        timeout_secs: 5,
-        undo: Undo::None,
-        preconditions: "An active X service with configured owner-local timer storage.",
+        ..LOCAL_SCHEDULE_READ
     };
     TIMER_INBOX: Action::Timer { command: crate::timers::Command::Inbox } => Capability {
         id: "timer.inbox",
@@ -1215,15 +1206,7 @@ registry! {
         example: "list elapsed timers",
         parameters: &[],
         outputs: &[Output { name: "timer_inbox", kind: OutputKind::SystemState, description: "Owner-local timer inbox state" }],
-        risk: Risk::Safe,
-        permissions: &[Requirement::LocalTimers],
-        platforms: ALL,
-        handler: Handler::NativeAction,
-        verification: Verification::Observation,
-        cancellation: Cancellation::Cooperative,
-        timeout_secs: 5,
-        undo: Undo::None,
-        preconditions: "An active X service with configured owner-local timer storage.",
+        ..LOCAL_SCHEDULE_READ
     };
     MARK_TIMERS_SEEN: Action::Timer { command: crate::timers::Command::MarkSeen } => Capability {
         id: "timer.mark_seen",
@@ -1233,15 +1216,7 @@ registry! {
         example: "mark elapsed timers seen",
         parameters: &[],
         outputs: &[Output { name: "timer_inbox", kind: OutputKind::SystemState, description: "Owner-local timer inbox state" }],
-        risk: Risk::Consequential,
-        permissions: &[Requirement::LocalTimers],
-        platforms: ALL,
-        handler: Handler::NativeAction,
-        verification: Verification::OwnedFileWrite,
-        cancellation: Cancellation::Cooperative,
-        timeout_secs: 5,
-        undo: Undo::None,
-        preconditions: "An active X service with configured owner-local timer storage.",
+        ..LOCAL_SCHEDULE_WRITE
     };
     CANCEL_TIMER: Action::Timer { command: crate::timers::Command::Cancel { .. } } => Capability {
         id: "timer.cancel",
@@ -1251,15 +1226,52 @@ registry! {
         example: "cancel timer tea",
         parameters: &[Parameter { name: "name", kind: ParameterKind::Text, description: "Exact running timer name" }],
         outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
-        risk: Risk::Consequential,
-        permissions: &[Requirement::LocalTimers],
-        platforms: ALL,
-        handler: Handler::NativeAction,
-        verification: Verification::OwnedFileWrite,
-        cancellation: Cancellation::Cooperative,
-        timeout_secs: 5,
-        undo: Undo::None,
-        preconditions: "An active X service with configured owner-local timer storage.",
+        ..LOCAL_SCHEDULE_WRITE
+    };
+    SCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Schedule { .. } } => Capability {
+        id: "reminder.schedule",
+        title: "Schedule local reminder",
+        description: "Keep a one-shot reminder at an explicitly dated and offset time.",
+        example: "schedule a reminder named tea at 2027-01-20 18:30 +05:30",
+        parameters: REMINDER_SCHEDULE_PARAMETERS,
+        ..LOCAL_SCHEDULE_WRITE
+    };
+    RESCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Reschedule { .. } } => Capability {
+        id: "reminder.reschedule",
+        title: "Reschedule exact local reminder",
+        description: "Review the old and new times, then move the same pending reminder.",
+        example: "reschedule reminder tea to 2027-01-20 19:00 +05:30",
+        parameters: REMINDER_SCHEDULE_PARAMETERS,
+        ..LOCAL_SCHEDULE_WRITE
+    };
+    LIST_REMINDERS: Action::Timer { command: crate::timers::Command::ListReminders } => Capability {
+        id: "reminder.list",
+        title: "List local reminders",
+        description: "Show scheduled reminders and recent due history.",
+        example: "list reminders",
+        ..LOCAL_SCHEDULE_READ
+    };
+    REMINDER_INBOX: Action::Timer { command: crate::timers::Command::ReminderInbox } => Capability {
+        id: "reminder.inbox",
+        title: "Read due reminders",
+        description: "Read unseen due reminders from the owner-local inbox.",
+        example: "list due reminders",
+        ..LOCAL_SCHEDULE_READ
+    };
+    MARK_REMINDERS_SEEN: Action::Timer { command: crate::timers::Command::MarkRemindersSeen } => Capability {
+        id: "reminder.mark_seen",
+        title: "Mark due reminders seen",
+        description: "Acknowledge the exact cohort of reviewed reminder receipts.",
+        example: "mark due reminders seen",
+        ..LOCAL_SCHEDULE_WRITE
+    };
+    CANCEL_REMINDER: Action::Timer { command: crate::timers::Command::CancelReminder { .. } } => Capability {
+        id: "reminder.cancel",
+        title: "Cancel scheduled reminder",
+        description: "Cancel the exact reviewed future reminder.",
+        example: "cancel reminder tea",
+        parameters: REMINDER_NAME,
+        ..LOCAL_SCHEDULE_WRITE
     };
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",

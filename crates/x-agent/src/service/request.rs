@@ -58,6 +58,15 @@ impl ActionRequest {
 
     pub(super) fn review_detail(&self) -> String {
         if let Some(super::timers::Review::MarkSeen(receipts)) = &self.timer_review {
+            if matches!(
+                self.action,
+                Action::Timer {
+                    command: crate::timers::Command::MarkRemindersSeen
+                }
+            ) {
+                return crate::timers::format_reminder_inbox(receipts)
+                    .unwrap_or_else(|error| error);
+            }
             let names = receipts
                 .iter()
                 .map(|receipt| receipt.name.as_str())
@@ -68,8 +77,34 @@ impl ActionRequest {
     }
 
     pub(super) fn title(&self) -> String {
+        if let Some(super::timers::Review::PendingReminder(receipt)) = &self.timer_review
+            && let Ok(when) = crate::timers::reminder_time(receipt.deadline_ms)
+        {
+            return match &self.action {
+                Action::Timer {
+                    command: crate::timers::Command::CancelReminder { .. },
+                } => format!("Cancel reminder {:?} scheduled for {when}", receipt.name),
+                Action::Timer {
+                    command: crate::timers::Command::Reschedule { when: next, .. },
+                } => format!(
+                    "Reschedule reminder {:?} from {when} to {next}",
+                    receipt.name
+                ),
+                _ => self.action.describe(),
+            };
+        }
         if let Some(super::timers::Review::MarkSeen(receipts)) = &self.timer_review {
-            return format!("Mark {} elapsed timer notices seen", receipts.len());
+            let subject = if matches!(
+                self.action,
+                Action::Timer {
+                    command: crate::timers::Command::MarkRemindersSeen
+                }
+            ) {
+                "due reminders"
+            } else {
+                "elapsed timer notices"
+            };
+            return format!("Mark {} {subject} seen", receipts.len());
         }
         if let Some(label) = self.close_target.as_ref().and_then(CloseTarget::label) {
             if matches!(

@@ -68,6 +68,11 @@ pub enum AgentCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Read unseen due reminders without interrupting an active task.
+    ReminderInbox {
+        #[command(flatten)]
+        output: Output,
+    },
     /// Start listening, or stop listening and plan what was said. Default mode
     /// asks for approval; Autonomous mode can start safe Actions immediately.
     /// The transcript never pastes into the focused app.
@@ -516,6 +521,7 @@ pub(super) fn run(command: AgentCommand) -> u8 {
             (AgentAction::Notifications { mode }, output)
         }
         AgentCommand::TimerInbox { output } => (AgentAction::TimerInbox, output),
+        AgentCommand::ReminderInbox { output } => (AgentAction::ReminderInbox, output),
         AgentCommand::ClearActivity { output } => (AgentAction::ClearActivity, output),
         AgentCommand::Status { since, output } => (AgentAction::Status { since }, output),
         AgentCommand::Toggle { mode, output } => (AgentAction::Toggle { mode }, output),

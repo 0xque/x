@@ -283,6 +283,7 @@ pub enum AgentAction {
         mode: String,
     },
     TimerInbox,
+    ReminderInbox,
     ClearActivity,
     /// Start listening, or stop and plan what was said.
     Toggle {

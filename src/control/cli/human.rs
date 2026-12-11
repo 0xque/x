@@ -141,6 +141,15 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
             "Unseen elapsed timers ({count}). Run `hex agent timer-inbox` to review.\n"
         ));
     }
+    if let Some(count) = snapshot
+        .get("unseen_reminder_notices")
+        .and_then(Value::as_u64)
+        .filter(|count| *count > 0)
+    {
+        out.push_str(&format!(
+            "Unseen due reminders ({count}). Run `hex agent reminder-inbox` to review.\n"
+        ));
+    }
     if let Some(outcome) = snapshot.get("action_outcome").and_then(Value::as_str) {
         out.push_str(&format!("Effect outcome: {outcome}\n"));
     }
@@ -170,9 +179,10 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
                     .map_or_else(|| text(step, "status"), str::to_string),
                 text(step, "title")
             ));
-            if step.pointer("/request/capability").and_then(Value::as_str)
-                == Some("timer.mark_seen")
-                && text(step, "status") == "pending"
+            if matches!(
+                step.pointer("/request/capability").and_then(Value::as_str),
+                Some("timer.mark_seen" | "reminder.mark_seen")
+            ) && text(step, "status") == "pending"
             {
                 for name in text(step, "detail").lines() {
                     out.push_str(&format!("    {name}\n"));

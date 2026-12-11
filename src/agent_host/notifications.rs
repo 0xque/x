@@ -109,6 +109,7 @@ pub(super) fn watch(service: &Service) {
     let mut previous_attention = None;
     let mut last_timer_poll = Instant::now();
     let mut timer_failed = false;
+    let mut reminder_failed = false;
     loop {
         thread::sleep(Duration::from_millis(200));
         let notices = service.take_task_notices();
@@ -135,6 +136,14 @@ pub(super) fn watch(service: &Service) {
                     }
                     timer_failed = true;
                 }
+            }
+            match service.poll_reminder_due() {
+                Ok(_) => reminder_failed = false,
+                Err(error) if !reminder_failed => {
+                    tracing::warn!(%error, "could not poll local reminders");
+                    reminder_failed = true;
+                }
+                Err(_) => {}
             }
         }
         // Drain while disabled, so turning notices on cannot reveal a backlog.

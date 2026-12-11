@@ -6,6 +6,7 @@ use crate::timers::{self, Command, Receipt, Store};
 #[derive(Clone)]
 pub(super) enum Review {
     Cancel(uuid::Uuid),
+    PendingReminder(Receipt),
     MarkSeen(Vec<Receipt>),
 }
 
@@ -23,20 +24,48 @@ impl Service {
     }
 
     pub(super) fn prepare_timer(&self, command: &Command) -> Result<Option<Review>, String> {
-        let store = self.timer_store()?;
+        let store = self.store_for(command)?;
         match command {
             Command::Cancel { name } => Ok(Some(Review::Cancel(
                 store.running_id(name, timers::now_ms()?)?,
             ))),
-            Command::MarkSeen => {
+            Command::CancelReminder { name } => Ok(Some(Review::PendingReminder(
+                store.pending(name, timers::now_ms()?)?,
+            ))),
+            Command::MarkSeen | Command::MarkRemindersSeen => {
                 let receipts = store.inbox(timers::now_ms()?)?;
                 if receipts.is_empty() {
-                    return Err("No unseen elapsed timers".into());
+                    return Err(if command.is_reminder() {
+                        "No unseen due reminders".into()
+                    } else {
+                        "No unseen elapsed timers".into()
+                    });
                 }
                 Ok(Some(Review::MarkSeen(receipts)))
             }
+            Command::Schedule { when, .. } => {
+                timers::check_reminder_deadline(
+                    timers::reminder_deadline(when)?,
+                    timers::now_ms()?,
+                )?;
+                Ok(None)
+            }
+            Command::Reschedule { name, when } => {
+                let now = timers::now_ms()?;
+                timers::check_reminder_deadline(timers::reminder_deadline(when)?, now)?;
+                Ok(Some(Review::PendingReminder(store.pending(name, now)?)))
+            }
             _ => Ok(None),
         }
+    }
+
+    fn store_for(&self, command: &Command) -> Result<Store, String> {
+        let timers = self.timer_store()?;
+        Ok(if command.is_reminder() {
+            timers.reminders()
+        } else {
+            timers.clone()
+        })
     }
 
     /// Read the local inbox without occupying the foreground task slot.
@@ -51,6 +80,20 @@ impl Service {
         Ok(self.timer_store()?.inbox(timers::now_ms()?)?.len())
     }
 
+    /// Reminders use a distinct inbox and do not occupy the foreground task.
+    pub fn reminder_inbox(&self) -> Result<String, String> {
+        let receipts = self.timer_store()?.reminders().inbox(timers::now_ms()?)?;
+        timers::format_reminder_inbox(&receipts)
+    }
+
+    pub fn unseen_reminder_count(&self) -> Result<usize, String> {
+        Ok(self
+            .timer_store()?
+            .reminders()
+            .inbox(timers::now_ms()?)?
+            .len())
+    }
+
     pub(super) fn execute_timer(
         &self,
         command: &Command,
@@ -59,7 +102,7 @@ impl Service {
     ) -> Result<tools::ExecutionOutcome, String> {
         use tools::{EffectEvidence, ExecutionOutcome};
         stop.check()?;
-        let store = self.timer_store()?;
+        let store = self.store_for(command)?;
         match command {
             Command::Start { name, seconds } => {
                 store.start(name, *seconds, stop)?;
@@ -68,29 +111,60 @@ impl Service {
                     EffectEvidence::OwnedFileWrite,
                 ))
             }
-            Command::List => {
-                let listing = store.list(timers::now_ms()?)?;
+            Command::Schedule { name, when } => {
+                store.schedule(name, timers::reminder_deadline(when)?, stop)?;
+                Ok(ExecutionOutcome::confirmed(
+                    format!("Reminder {name:?} scheduled for {when}"),
+                    EffectEvidence::OwnedFileWrite,
+                ))
+            }
+            Command::Reschedule { when, .. } => {
+                let Some(Review::PendingReminder(receipt)) = review else {
+                    return Err("The reminder reschedule has no reviewed identity".into());
+                };
+                store.reschedule(receipt, timers::reminder_deadline(when)?, stop)?;
+                Ok(ExecutionOutcome::confirmed(
+                    format!("Reminder {:?} rescheduled to {when}", receipt.name),
+                    EffectEvidence::OwnedFileWrite,
+                ))
+            }
+            Command::List | Command::ListReminders => {
+                let now = timers::now_ms()?;
+                let listing = if command.is_reminder() {
+                    store.list_reminders(now)?
+                } else {
+                    store.list(now)?
+                };
                 stop.check()?;
                 Ok(ExecutionOutcome::observed(
                     listing,
                     EffectEvidence::LocalTimerStateObservation,
                 ))
             }
-            Command::Inbox => {
-                let message = self.timer_inbox()?;
+            Command::Inbox | Command::ReminderInbox => {
+                let message = if command.is_reminder() {
+                    self.reminder_inbox()?
+                } else {
+                    self.timer_inbox()?
+                };
                 stop.check()?;
                 Ok(ExecutionOutcome::observed(
                     message,
                     EffectEvidence::LocalTimerStateObservation,
                 ))
             }
-            Command::MarkSeen => {
+            Command::MarkSeen | Command::MarkRemindersSeen => {
                 let Some(Review::MarkSeen(receipts)) = review else {
                     return Err("The timer acknowledgement has no reviewed receipts".into());
                 };
                 store.mark_seen(receipts, stop)?;
+                let subject = if command.is_reminder() {
+                    "due reminders"
+                } else {
+                    "elapsed timer notices"
+                };
                 Ok(ExecutionOutcome::confirmed(
-                    format!("Marked {} elapsed timer notices seen", receipts.len()),
+                    format!("Marked {} {subject} seen", receipts.len()),
                     EffectEvidence::OwnedFileWrite,
                 ))
             }
@@ -101,6 +175,16 @@ impl Service {
                 store.cancel(*id, stop)?;
                 Ok(ExecutionOutcome::confirmed(
                     format!("Timer {name:?} canceled"),
+                    EffectEvidence::OwnedFileWrite,
+                ))
+            }
+            Command::CancelReminder { .. } => {
+                let Some(Review::PendingReminder(receipt)) = review else {
+                    return Err("The reminder cancellation has no reviewed identity".into());
+                };
+                store.cancel_reminder(receipt, stop)?;
+                Ok(ExecutionOutcome::confirmed(
+                    format!("Reminder {:?} canceled", receipt.name),
                     EffectEvidence::OwnedFileWrite,
                 ))
             }
@@ -118,6 +202,21 @@ impl Service {
             self.emit(
                 "info",
                 &format!("{count} local timer(s) elapsed. List elapsed timers to review."),
+            );
+        }
+        Ok(count)
+    }
+
+    /// Expiry produces a content-free event inside X, with no desktop popup.
+    pub fn poll_reminder_due(&self) -> Result<usize, String> {
+        let Some(store) = &self.timers else {
+            return Ok(0);
+        };
+        let count = store.reminders().take_due()?;
+        if count > 0 {
+            self.emit(
+                "info",
+                &format!("{count} local reminder(s) due. List due reminders to review."),
             );
         }
         Ok(count)

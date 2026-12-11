@@ -672,9 +672,15 @@ fn snapshot(since: u64) -> ControlReply {
     let svc = service();
     match serde_json::to_value(svc.snapshot(since)) {
         Ok(mut snapshot) => {
-            if let (Some(object), Ok(unseen)) = (snapshot.as_object_mut(), svc.unseen_timer_count())
-            {
-                object.insert("unseen_timer_notices".into(), serde_json::json!(unseen));
+            if let Some(object) = snapshot.as_object_mut() {
+                for (key, count) in [
+                    ("unseen_timer_notices", svc.unseen_timer_count()),
+                    ("unseen_reminder_notices", svc.unseen_reminder_count()),
+                ] {
+                    if let Ok(count) = count {
+                        object.insert(key.into(), serde_json::json!(count));
+                    }
+                }
             }
             ControlReply::Agent { snapshot }
         }
@@ -700,6 +706,10 @@ pub fn handle(action: AgentAction) -> ControlReply {
         AgentAction::Status { since } => snapshot(since),
         AgentAction::Notifications { mode } => notifications::configure(&mode, svc),
         AgentAction::TimerInbox => match svc.timer_inbox() {
+            Ok(message) => ControlReply::done(message),
+            Err(error) => ControlReply::error("failed", error),
+        },
+        AgentAction::ReminderInbox => match svc.reminder_inbox() {
             Ok(message) => ControlReply::done(message),
             Err(error) => ControlReply::error("failed", error),
         },
