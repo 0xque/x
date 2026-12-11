@@ -87,6 +87,74 @@ fn run(service: &Service, command: ProjectCommand) -> Result<ControlReply, Strin
                 changed,
             })
         }
+        ProjectCommand::TestSuiteShow { project } => {
+            let tasks = TaskRegistry::new(directory.clone(), paths::home()?);
+            let (project, configured) = tasks.test_suite(&project)?;
+            Ok(ControlReply::unchanged(format!(
+                "{} · fixed test suite {}{}",
+                project.name,
+                configured.suite.label(),
+                configured.publication.as_ref().map_or_else(
+                    || " · no PR destination configured".into(),
+                    |target| format!(
+                        " · PR review: {} into {} as {}",
+                        target.repository, target.base, target.account
+                    ),
+                )
+            )))
+        }
+        ProjectCommand::TestSuiteSet {
+            project,
+            suite,
+            repository,
+            account,
+            base,
+        } => {
+            let suite = x_agent::verification::test_runner::Suite::parse(&suite)?;
+            let publication = match (repository, account, base) {
+                (None, None, None) => None,
+                (Some(repository), Some(account), Some(base)) => {
+                    Some(x_agent::project_tasks::PublicationTarget {
+                        repository,
+                        account,
+                        base,
+                    })
+                }
+                _ => return Err("Configure repository, account and base together".into()),
+            };
+            let tasks = TaskRegistry::new(directory.clone(), paths::home()?);
+            let (configured, changed) = tasks.set_developer_config(&project, suite, publication)?;
+            let project = registry.validated_resolve(&configured.project_id.to_string())?;
+            let message = format!(
+                "{} · fixed test suite {}{}",
+                project.name,
+                configured.suite.label(),
+                configured.publication.as_ref().map_or_else(
+                    || " · no PR destination configured".into(),
+                    |target| format!(
+                        " · PR review: {} into {} as {}",
+                        target.repository, target.base, target.account
+                    ),
+                )
+            );
+            Ok(if changed {
+                ControlReply::done(message)
+            } else {
+                ControlReply::unchanged(message)
+            })
+        }
+        ProjectCommand::TestSuiteClear { project } => {
+            let tasks = TaskRegistry::new(directory.clone(), paths::home()?);
+            let (project, changed) = tasks.clear_test_suite(&project)?;
+            Ok(if changed {
+                ControlReply::done(format!("Cleared fixed test suite for {}", project.name))
+            } else {
+                ControlReply::unchanged(format!(
+                    "No fixed test suite was configured for {}",
+                    project.name
+                ))
+            })
+        }
         ProjectCommand::TaskRemove { project, id } => {
             let tasks = TaskRegistry::new(directory.clone(), paths::home()?);
             let project = registry.validated_resolve(&project)?;

@@ -4515,8 +4515,7 @@ impl crate::github_publish::Publisher for FakeGithubPublisher {
     }
 }
 
-fn tested_publishable_artifact_fixture()
--> (Service, tempfile::TempDir, PathBuf, String, String, String) {
+fn publishable_artifact_fixture() -> (Service, tempfile::TempDir, PathBuf, String, String) {
     use crate::verification::test_runner::Suite;
     use crate::workflows::dag::{ARTIFACT_VERSION, ArtifactInput, InputProof, Job};
 
@@ -4604,7 +4603,13 @@ echo '{"type":"step_start","sessionID":"ses_publish_fixture","part":{"type":"ste
     )
     .unwrap();
 
-    let task = service.plan_graph_workflow(&graph.id).unwrap();
+    (service, directory, repo, project_id, graph.id)
+}
+
+fn tested_publishable_artifact_fixture()
+-> (Service, tempfile::TempDir, PathBuf, String, String, String) {
+    let (service, directory, repo, project_id, graph_id) = publishable_artifact_fixture();
+    let task = service.plan_graph_workflow(&graph_id).unwrap();
     service.approve(task.id).unwrap();
     let done = wait_for_within(
         &service,
@@ -4882,4 +4887,235 @@ fn stop_after_github_dispatch_preserves_observed_success_or_partial_failure() {
         assert_eq!(publisher.calls.lock().unwrap().len(), 1);
         assert!(service.approve(plan.id).is_err());
     }
+}
+
+fn configure_developer_fixture(directory: &Path, project: &str) -> crate::project_tasks::Registry {
+    use crate::project_tasks::{PublicationTarget, Registry};
+    use crate::verification::test_runner::Suite;
+    let registry = Registry::new(directory.join("state"), directory.to_path_buf());
+    registry
+        .set_developer_config(
+            project,
+            Suite::CargoWorkspace,
+            Some(PublicationTarget {
+                repository: "owner/repo".into(),
+                account: "owner".into(),
+                base: "main".into(),
+            }),
+        )
+        .unwrap();
+    registry
+}
+
+fn wait_for_developer_review(service: &Service, first: u64) -> Task {
+    let snapshot = wait_for_within(
+        service,
+        crate::verification::test_runner::MAX_TEST_TIME + Duration::from_secs(30),
+        |snapshot| {
+            !snapshot.phase.is_busy()
+                || (snapshot.phase == Phase::AwaitingApproval
+                    && snapshot.task.as_ref().is_some_and(|task| task.id != first))
+        },
+    );
+    assert_eq!(
+        snapshot.phase,
+        Phase::AwaitingApproval,
+        "{:?}",
+        snapshot.task
+    );
+    // The old worker retains its project lease until it exits. A new approval
+    // may only reserve the project after that cleanup.
+    wait_for_within(service, Duration::from_secs(5), |_| {
+        service.workers_finished()
+    });
+    snapshot.task.unwrap()
+}
+
+#[test]
+fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approval() {
+    let (mut service, directory, repo, project, _) = publishable_artifact_fixture();
+    let _registry = configure_developer_fixture(directory.path(), &project);
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let before = std::fs::read(repo.join("src/lib.rs")).unwrap();
+    let primary = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap()
+        .stdout;
+    let request = "Friday, fix failing tests in Project and make a PR";
+    assert!(!service.needs_model(request));
+    let first = service.plan(request, Mode::Actions).unwrap();
+    assert_eq!(first.phase, Phase::AwaitingApproval);
+    assert!(
+        first
+            .text
+            .contains("This approval does not authorize any GitHub write")
+    );
+    assert!(
+        first
+            .steps
+            .iter()
+            .any(|step| step.title.contains("cargo test --locked --workspace"))
+    );
+    assert!(service.approve_background(first.id).is_err());
+    service.approve_if_automatic(first.id).unwrap();
+    assert_eq!(service.snapshot(0).phase, Phase::AwaitingApproval);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+    service.approve(first.id).unwrap();
+
+    let review = wait_for_developer_review(&service, first.id);
+    assert!(review.text.contains("owner/repo"));
+    assert!(review.steps[0].detail.contains("review-worktree"));
+    assert!(
+        review
+            .changed_files
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|path| path == "src/lib.rs")
+    );
+    assert!(publisher.calls.lock().unwrap().is_empty());
+    assert!(service.approve(first.id).is_err());
+    service.approve_if_automatic(review.id).unwrap();
+    assert_eq!(service.snapshot(0).phase, Phase::AwaitingApproval);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+
+    let claims = service.coding_claims_summary().unwrap();
+    let tested = claims["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["node_id"] == "test")
+        .unwrap();
+    let commit = tested["artifact"]["commit"].as_str().unwrap();
+    assert_eq!(tested["test_evidence"]["commit"], commit);
+    assert_eq!(tested["test_evidence"]["passed"], true);
+    assert!(review.steps[0].detail.contains(commit));
+    service.approve(review.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed, "{:?}", done.task);
+    assert!(
+        done.task
+            .unwrap()
+            .summary
+            .unwrap()
+            .contains("https://github.com/owner/repo/pull/77")
+    );
+    let calls = publisher.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].2.commit, commit);
+    assert_eq!(calls[0].2.base, "main");
+    assert_eq!(std::fs::read(repo.join("src/lib.rs")).unwrap(), before);
+    assert_eq!(
+        std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+        primary
+    );
+}
+
+#[test]
+fn spoken_developer_journey_refuses_missing_or_changed_owner_configuration() {
+    use crate::verification::test_runner::Suite;
+    let (mut service, directory, _repo, project, _) = publishable_artifact_fixture();
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let request = "fix failing tests in Project and make a PR";
+    assert!(service.plan(request, Mode::Actions).is_err());
+    let registry = configure_developer_fixture(directory.path(), &project);
+    let first = service.plan(request, Mode::Actions).unwrap();
+    registry
+        .set_test_suite(&project, Suite::CargoAgent)
+        .unwrap();
+    service.approve(first.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+    wait_for_within(&service, Duration::from_secs(5), |_| {
+        service.workers_finished()
+    });
+    assert!(
+        service.coding_claims_summary().unwrap()["jobs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn spoken_developer_journey_never_prepares_publication_after_failed_independent_tests() {
+    let (mut service, directory, _repo, project, _) = publishable_artifact_fixture();
+    let _registry = configure_developer_fixture(directory.path(), &project);
+    fake_opencode(
+        directory.path(),
+        r#"set -e
+printf 'pub fn value() -> i32 { 2 }\n#[test] fn failing() { assert_eq!(value(), 3); }\n' > src/lib.rs
+git add src/lib.rs
+git -c user.name=X -c user.email=x@invalid.test -c commit.gpgsign=false -c core.hooksPath= commit -m implementation >/dev/null
+echo '{"type":"step_start","sessionID":"ses_publish_fixture","part":{"type":"step-start"}}'"#,
+    );
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let first = service
+        .plan("fix failing tests in Project and make a PR", Mode::Actions)
+        .unwrap();
+    service.approve(first.id).unwrap();
+    let done = wait_for_within(
+        &service,
+        crate::verification::test_runner::MAX_TEST_TIME + Duration::from_secs(20),
+        |snapshot| {
+            !snapshot.phase.is_busy()
+                || (snapshot.phase == Phase::AwaitingApproval
+                    && snapshot
+                        .task
+                        .as_ref()
+                        .is_some_and(|task| task.id != first.id))
+        },
+    );
+    assert_eq!(done.phase, Phase::Failed, "{:?}", done.task);
+    assert_eq!(done.task.unwrap().id, first.id);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn spoken_developer_journey_rechecks_configuration_at_second_approval() {
+    use crate::verification::test_runner::Suite;
+    let (mut service, directory, _repo, project, _) = publishable_artifact_fixture();
+    let registry = configure_developer_fixture(directory.path(), &project);
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let first = service
+        .plan("fix failing tests in Project and make a PR", Mode::Actions)
+        .unwrap();
+    service.approve(first.id).unwrap();
+    let review = wait_for_developer_review(&service, first.id);
+    registry
+        .set_test_suite(&project, Suite::CargoAgent)
+        .unwrap();
+    service.approve(review.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert!(publisher.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn stopped_developer_publication_review_cannot_dispatch() {
+    let (mut service, directory, _repo, project, _) = publishable_artifact_fixture();
+    let _registry = configure_developer_fixture(directory.path(), &project);
+    let publisher = Arc::new(FakeGithubPublisher::default());
+    service.set_github_publisher(publisher.clone());
+    let first = service
+        .plan("fix failing tests in Project and make a PR", Mode::Actions)
+        .unwrap();
+    service.approve(first.id).unwrap();
+    let review = wait_for_developer_review(&service, first.id);
+    service.cancel_foreground_task(review.id).unwrap();
+    assert_eq!(service.snapshot(0).phase, Phase::Cancelled);
+    assert!(service.approve(review.id).is_err());
+    assert!(publisher.calls.lock().unwrap().is_empty());
 }

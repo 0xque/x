@@ -14,6 +14,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::projects::{Project, Registry as ProjectRegistry};
+use crate::verification::test_runner::Suite;
 
 const FILE: &str = "x-project-tasks.json";
 const LOCK: &str = "x-project-tasks.lock";
@@ -47,11 +48,37 @@ impl ProjectTask {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectTestConfig {
+    pub project_id: Uuid,
+    pub suite: Suite,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<PublicationTarget>,
+}
+
+/// Local owner settings, not a permission grant or model-authored destination.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationTarget {
+    pub repository: String,
+    pub account: String,
+    pub base: String,
+}
+
+impl PublicationTarget {
+    pub fn validate(&self) -> Result<(), String> {
+        crate::github_publish::validate_target(&self.repository, &self.account, &self.base)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Data {
     version: u32,
     tasks: Vec<ProjectTask>,
+    #[serde(default)]
+    tests: Vec<ProjectTestConfig>,
 }
 
 pub struct Registry {
@@ -130,14 +157,89 @@ impl Registry {
         .map(|(removed, _)| removed)
     }
 
+    pub fn test_suite(&self, project: &str) -> Result<(Project, ProjectTestConfig), String> {
+        let project = self.projects().validated_resolve(project)?;
+        let matches = self
+            .read()?
+            .tests
+            .into_iter()
+            .filter(|entry| entry.project_id == project.id)
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [config] => Ok((project, config.clone())),
+            [] => Err("No fixed test suite is configured for that project".into()),
+            _ => Err("Project test-suite configuration is ambiguous".into()),
+        }
+    }
+
+    pub fn set_test_suite(
+        &self,
+        project: &str,
+        suite: Suite,
+    ) -> Result<(ProjectTestConfig, bool), String> {
+        self.set_developer_config(project, suite, None)
+    }
+
+    pub fn set_developer_config(
+        &self,
+        project: &str,
+        suite: Suite,
+        publication: Option<PublicationTarget>,
+    ) -> Result<(ProjectTestConfig, bool), String> {
+        let project = self.projects().validated_resolve(project)?;
+        if let Some(target) = &publication {
+            target.validate()?;
+            crate::worktrees::Manager::new(self.home.join("X Worktrees"), self.home.clone())
+                .github_remote_name(&project, &target.repository)?;
+        }
+        let config = ProjectTestConfig {
+            project_id: project.id,
+            suite,
+            publication,
+        };
+        self.update(|data| {
+            if let Some(existing) = data
+                .tests
+                .iter_mut()
+                .find(|entry| entry.project_id == project.id)
+            {
+                if *existing == config {
+                    return Ok((config.clone(), false));
+                }
+                *existing = config.clone();
+                return Ok((config, true));
+            }
+            if data.tests.len() >= MAX_TASKS {
+                return Err("The project test-suite registry is full".into());
+            }
+            data.tests.push(config.clone());
+            Ok((config, true))
+        })
+    }
+
+    pub fn clear_test_suite(&self, project: &str) -> Result<(Project, bool), String> {
+        let project = self.projects().validated_resolve(project)?;
+        let changed = self
+            .update(|data| {
+                let old = data.tests.len();
+                data.tests.retain(|entry| entry.project_id != project.id);
+                let changed = data.tests.len() != old;
+                Ok((changed, changed))
+            })?
+            .0;
+        Ok((project, changed))
+    }
+
     pub fn forget_project(&self, project_id: Uuid) -> Result<usize, String> {
         if project_id.is_nil() {
             return Err("Project ID is invalid".into());
         }
         self.update(|data| {
-            let old = data.tasks.len();
+            let old_tasks = data.tasks.len();
+            let old_tests = data.tests.len();
             data.tasks.retain(|task| task.project_id != project_id);
-            let removed = old - data.tasks.len();
+            data.tests.retain(|entry| entry.project_id != project_id);
+            let removed = old_tasks - data.tasks.len() + old_tests - data.tests.len();
             Ok((removed, removed > 0))
         })
         .map(|(removed, _)| removed)
@@ -183,6 +285,7 @@ impl Registry {
                 return Ok(Data {
                     version: VERSION,
                     tasks: vec![],
+                    tests: vec![],
                 });
             }
             Err(error) => return Err(format!("Could not read project tasks: {error}")),
@@ -196,7 +299,7 @@ impl Registry {
         }
         let data: Data =
             serde_json::from_slice(&bytes).map_err(|_| "Could not decode project tasks")?;
-        if data.version != VERSION || data.tasks.len() > MAX_TASKS {
+        if data.version != VERSION || data.tasks.len() > MAX_TASKS || data.tests.len() > MAX_TASKS {
             return Err("The project task registry uses an unsupported schema".into());
         }
         let mut keys = HashSet::new();
@@ -210,6 +313,17 @@ impl Registry {
             *count += 1;
             if *count > MAX_TASKS_PER_PROJECT {
                 return Err("A project has too many configured tasks".into());
+            }
+        }
+        let mut test_projects = HashSet::new();
+        for config in &data.tests {
+            if let Some(target) = &config.publication {
+                target.validate()?;
+            }
+            if config.project_id.is_nil() || !test_projects.insert(config.project_id) {
+                return Err(
+                    "The project test-suite registry has an invalid or duplicate entry".into(),
+                );
             }
         }
         Ok(data)
@@ -487,5 +601,57 @@ mod tests {
             .unwrap();
         assert_eq!(registry.forget_project(project.id).unwrap(), 1);
         assert!(registry.list(&project.name).unwrap().1.is_empty());
+    }
+    #[test]
+    fn fixed_test_suite_is_one_owner_config_per_registered_project() {
+        let (_temp, registry, project) = fixture();
+        assert!(registry.test_suite(&project.name).is_err());
+        let (configured, changed) = registry
+            .set_test_suite(&project.name, Suite::CargoWorkspace)
+            .unwrap();
+        assert!(changed);
+        assert_eq!(configured.project_id, project.id);
+        assert_eq!(configured.suite, Suite::CargoWorkspace);
+        assert_eq!(
+            registry.test_suite(&project.id.to_string()).unwrap().1,
+            configured
+        );
+        assert!(
+            !registry
+                .set_test_suite(&project.name, Suite::CargoWorkspace)
+                .unwrap()
+                .1
+        );
+        assert!(
+            registry
+                .set_test_suite(&project.name, Suite::CargoAgent)
+                .unwrap()
+                .1
+        );
+        assert_eq!(
+            registry.test_suite(&project.name).unwrap().1.suite,
+            Suite::CargoAgent
+        );
+        let (_, cleared) = registry.clear_test_suite(&project.name).unwrap();
+        assert!(cleared);
+        assert!(registry.test_suite(&project.name).is_err());
+    }
+
+    #[test]
+    fn forgetting_project_removes_tasks_and_fixed_test_suite_together() {
+        let (_temp, registry, project) = fixture();
+        registry
+            .set(
+                &project.name,
+                "dev",
+                "Dev",
+                vec!["npm".into(), "run".into(), "dev".into()],
+                None,
+            )
+            .unwrap();
+        registry.set_test_suite(&project.name, Suite::Npm).unwrap();
+        assert_eq!(registry.forget_project(project.id).unwrap(), 2);
+        assert!(registry.list(&project.name).unwrap().1.is_empty());
+        assert!(registry.test_suite(&project.name).is_err());
     }
 }

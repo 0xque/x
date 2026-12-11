@@ -76,8 +76,8 @@ impl Service {
     /// Verified network effects are facts even if Stop arrived while the
     /// remote request was in flight. Keep the observed PR URL and completion.
     pub(super) fn finish_published(&self, summary: String) {
-        finish_locked_with_stop_policy(
-            self.lock(),
+        finish_state(
+            &mut self.lock(),
             Phase::Completed,
             None,
             Some(summary),
@@ -290,17 +290,17 @@ pub(super) fn cancel_task_locked(state: &mut State) {
 }
 
 fn finish_locked(
-    s: MutexGuard<'_, State>,
+    mut s: MutexGuard<'_, State>,
     phase: Phase,
     error: Option<String>,
     summary: Option<String>,
     changed: Option<Vec<String>>,
 ) {
-    finish_locked_with_stop_policy(s, phase, error, summary, changed, true);
+    finish_state(&mut s, phase, error, summary, changed, true);
 }
 
-fn finish_locked_with_stop_policy(
-    mut s: MutexGuard<'_, State>,
+pub(super) fn finish_state(
+    s: &mut State,
     phase: Phase,
     error: Option<String>,
     summary: Option<String>,
@@ -328,8 +328,8 @@ fn finish_locked_with_stop_policy(
     s.pending_integration = None;
     s.pending_publication = None;
     s.project_command = None;
-    set_phase(&mut s, phase);
-    audit_best_effort(&mut s, AuditKind::Finished, None);
+    set_phase(s, phase);
+    audit_best_effort(s, AuditKind::Finished, None);
     if let Some(e) = error {
         let seen = s
             .events
@@ -338,8 +338,8 @@ fn finish_locked_with_stop_policy(
             .take(8)
             .any(|ev| ev.kind == "error" && e.contains(&ev.text));
         if !seen {
-            emit(&mut s, "error", &e);
+            emit(s, "error", &e);
         }
     }
-    emit(&mut s, "info", &format!("Task {}", phase_name(phase)));
+    emit(s, "info", &format!("Task {}", phase_name(phase)));
 }

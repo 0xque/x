@@ -337,6 +337,44 @@ Publication uses fixed argv only. X verifies the configured remote's effective f
 
 Cancellation before dispatch revokes publication. Stop is checked between bounded network operations. If an in-flight write cannot be undone, X preserves its observed success or reports the exact branch/commit as potentially partial. A failed publication is one-shot and cannot be re-approved or silently replayed; if a PR may have been created, the user must inspect the reviewed branch instead of automatically retrying.
 
+### Spoken developer journey
+
+Register the exact Git project, then explicitly configure its fixed test suite
+and publication destination. For example (substitute the real registered project,
+repository, login and base; these values are not inferred by a model):
+
+```text
+hex agent projects test-suite-set Stale cargo-workspace --repository OWNER/REPO --account LOGIN --base main
+hex agent projects test-suite-show Stale
+```
+
+The repository/account/base options must be provided together. Setting only the
+suite removes any previous publication destination; test-suite-clear and
+forgetting the project remove the configuration. Configuration validates the
+registered project's effective fetch/push URL but does not grant network writes.
+
+“Friday, fix failing tests in Stale and make a PR” is a complete local
+deterministic route. Missing or ambiguous projects, unsupported suffixes and
+unconfigured destinations are refused without consulting the remote planner.
+The first native review shows the exact project/base, OpenCode goal, fixed suite
+and eventual PR destination. Its approval permits the isolated committed
+coding artifact and independent fixed-suite test DAG, **not publication**.
+The provider does not receive a publication receipt. The harness permission
+profile and test isolation still apply; executing project code is not a sandbox.
+
+Only a changed clean committed artifact and passing independent test evidence
+at the exact assembled commit can prepare the second foreground review. The
+handoff is atomic with graph completion; Stop, failure, stale configuration or
+missing proof cannot publish. The publication review names the actual commit,
+changed files, test suite, run/node, exact GitHub destination, and the local
+review-worktree command for inspecting the diff. A new explicit approval is
+required even in Autonomous mode. It uses the native one-use publication path
+above, never a provider shell, automatic merge, or unreviewed retry.
+
+The supported phrase grammar is intentionally bounded. Passing the selected
+suite does not by itself prove semantic correctness, coverage of every failing
+test, or hosted CI success.
+
 ### Owner-configured project tasks
 
 X now has a separate local task registry for developer commands associated with

@@ -486,6 +486,35 @@ pub enum ProjectCli {
         #[command(flatten)]
         output: Output,
     },
+    /// Show the fixed test suite used by developer journeys for one project.
+    TestSuiteShow {
+        project: String,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Set the fixed test suite used by developer journeys.
+    TestSuiteSet {
+        project: String,
+        /// cargo-workspace, cargo-agent, npm, pnpm, pytest or go.
+        suite: String,
+        /// Exact owner/repository for the separate PR review.
+        #[arg(long, requires_all = ["account", "base"])]
+        repository: Option<String>,
+        /// Exact authenticated GitHub login.
+        #[arg(long, requires_all = ["repository", "base"])]
+        account: Option<String>,
+        /// Exact base branch.
+        #[arg(long, requires_all = ["repository", "account"])]
+        base: Option<String>,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Clear the fixed test suite for one project.
+    TestSuiteClear {
+        project: String,
+        #[command(flatten)]
+        output: Output,
+    },
     /// Remove one configured task by exact project and task IDs.
     TaskRemove {
         project: String,
@@ -2004,6 +2033,61 @@ mod tests {
             ])
             .is_err(),
             "exact head is mandatory"
+        );
+    }
+    #[test]
+    fn project_fixed_test_suite_cli_is_closed_and_explicit() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        for args in [
+            vec!["hex", "agent", "projects", "test-suite-show", "Stale"],
+            vec![
+                "hex",
+                "agent",
+                "projects",
+                "test-suite-set",
+                "Stale",
+                "cargo-workspace",
+            ],
+            vec!["hex", "agent", "projects", "test-suite-clear", "Stale"],
+        ] {
+            assert!(Args::try_parse_from(args).is_ok());
+        }
+        assert!(
+            Args::try_parse_from([
+                "hex",
+                "agent",
+                "projects",
+                "test-suite-set",
+                "Stale",
+                "cargo-workspace",
+                "--repository",
+                "owner/stale",
+                "--account",
+                "owner",
+                "--base",
+                "main"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Args::try_parse_from([
+                "hex",
+                "agent",
+                "projects",
+                "test-suite-set",
+                "Stale",
+                "cargo-workspace",
+                "--repository",
+                "owner/stale"
+            ])
+            .is_err()
         );
     }
 }

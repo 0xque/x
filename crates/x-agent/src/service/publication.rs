@@ -8,12 +8,17 @@ use uuid::Uuid;
 
 use crate::github_publish::{Published, Spec};
 use crate::grants::{Permission, Scope};
+use crate::project_tasks::{ProjectTestConfig, Registry as ProjectTaskRegistry};
 use crate::projects::Project;
 use crate::verification::test_runner::TestEvidence;
 use crate::worktrees::Manager;
 
+use super::developer_journey::Journey;
 use super::edit::{step, task};
-use super::{AuditKind, Cancellation, Phase, Review, Service, Task, audit_best_effort, busy, emit};
+use super::{
+    AuditKind, Cancellation, Phase, Review, Service, State, Step, Task, audit_best_effort, busy,
+    emit,
+};
 
 const WORKTREE_FOLDER: &str = "X Worktrees";
 
@@ -25,6 +30,7 @@ pub(super) struct Pending {
     remote: String,
     spec: Spec,
     test: TestEvidence,
+    developer_config: Option<ProjectTestConfig>,
 }
 
 impl Pending {
@@ -40,6 +46,7 @@ fn scope(pending: &Pending) -> Result<Scope, String> {
         "remote": pending.remote,
         "base_commit": pending.base_commit,
         "test": pending.test,
+        "developer_config": pending.developer_config,
     }))
     .map_err(|_| "Could not bind the reviewed GitHub publication")?;
     Ok(Scope::Task {
@@ -48,6 +55,47 @@ fn scope(pending: &Pending) -> Result<Scope, String> {
         node_id: pending.node_id.clone(),
         intent,
     })
+}
+
+struct PreparedReview {
+    pending: Pending,
+    description: String,
+    reviewed_step: Step,
+    changed_files: Vec<String>,
+}
+
+impl PreparedReview {
+    fn install(self, state: &mut State) -> Task {
+        state.serial += 1;
+        let mut plan = task(
+            state.serial,
+            &self.description,
+            vec![self.reviewed_step],
+            None,
+        );
+        plan.changed_files = Some(self.changed_files);
+        plan.phase = Phase::AwaitingApproval;
+        if self.pending.developer_config.is_some() {
+            plan.summary = Some("Coding artifact and independent fixed-suite tests verified. Review the exact changes and authorize publication separately; no GitHub write has occurred.".into());
+        }
+        state.phase = Phase::AwaitingApproval;
+        state.review = Review::Required;
+        state.actions.clear();
+        state.guard = None;
+        state.grants.clear();
+        state.edit = None;
+        state.workflow = None;
+        state.graph_workflow = None;
+        state.pending_tests = None;
+        state.pending_integration = None;
+        state.pending_publication = Some(self.pending);
+        state.project_command = None;
+        state.create_workspace = false;
+        state.task = Some(plan.clone());
+        audit_best_effort(state, AuditKind::Planned, None);
+        emit(state, "plan", &self.description);
+        plan
+    }
 }
 
 impl Service {
@@ -63,15 +111,40 @@ impl Service {
         base: &str,
         title: &str,
     ) -> Result<Task, String> {
-        if self.lock().phase.is_busy() {
-            return Err(busy(self.lock().phase));
+        let phase = self.lock().phase;
+        if phase.is_busy() {
+            return Err(busy(phase));
         }
+        let prepared = self.prepare_publication_review(
+            project_id, run_id, node_id, commit, repository, account, base, title, true, None,
+        )?;
+        let mut state = self.lock();
+        if state.phase.is_busy() {
+            return Err(busy(state.phase));
+        }
+        Ok(prepared.install(&mut state))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_publication_review(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        node_id: &str,
+        commit: &str,
+        repository: &str,
+        account: &str,
+        base: &str,
+        title: &str,
+        reserve: bool,
+        developer_config: Option<ProjectTestConfig>,
+    ) -> Result<PreparedReview, String> {
         let run_id = Uuid::parse_str(run_id)
             .ok()
             .filter(|run| !run.is_nil())
             .ok_or("Enter the exact nonempty X coding run UUID")?;
         let (review, project) =
-            self.read_coding_worktree_review(&run_id.to_string(), node_id, true)?;
+            self.read_coding_worktree_review(&run_id.to_string(), node_id, reserve)?;
         if project.id.to_string() != project_id {
             return Err("The reviewed artifact belongs to a different registered project".into());
         }
@@ -145,54 +218,87 @@ impl Service {
             "network write: pushes one generated branch and creates one pull request; never merges",
         );
         reviewed_step.detail = format!(
-            "GitHub account: {}. Repository: {}. Remote: {}. Title: {}. Commit: {}. Passing suite: {:?}.",
-            spec.account, spec.repository, remote, spec.title, spec.commit, test.suite
-        );
-        let mut plan = task(
-            {
-                let mut state = self.lock();
-                if state.phase.is_busy() {
-                    return Err(busy(state.phase));
-                }
-                state.serial += 1;
-                state.serial
-            },
-            &description,
-            vec![reviewed_step],
-            None,
-        );
-        plan.changed_files = Some(review.files.iter().map(|file| file.path.clone()).collect());
-        plan.phase = Phase::AwaitingApproval;
-
-        let mut state = self.lock();
-        if state.phase.is_busy() {
-            return Err(busy(state.phase));
-        }
-        state.phase = Phase::AwaitingApproval;
-        state.review = Review::Required;
-        state.actions.clear();
-        state.guard = None;
-        state.grants.clear();
-        state.edit = None;
-        state.workflow = None;
-        state.graph_workflow = None;
-        state.pending_tests = None;
-        state.pending_integration = None;
-        state.pending_publication = Some(Pending {
-            project,
-            run_id,
-            node_id: node_id.into(),
-            base_commit: review.base_commit,
+            "GitHub account: {}. Repository: {}. Remote: {}. Title: {}. Commit: {}. Passing suite: {:?}. Review the exact diff with hex agent workflow review-worktree {} {}.",
+            spec.account,
+            spec.repository,
             remote,
-            spec,
-            test,
-        });
-        state.project_command = None;
-        state.create_workspace = false;
-        state.task = Some(plan.clone());
-        audit_best_effort(&mut state, AuditKind::Planned, None);
-        emit(&mut state, "plan", &description);
-        Ok(plan)
+            spec.title,
+            spec.commit,
+            test.suite,
+            run_id,
+            node_id
+        );
+        let changed_files = review.files.iter().map(|file| file.path.clone()).collect();
+        Ok(PreparedReview {
+            pending: Pending {
+                project,
+                run_id,
+                node_id: node_id.into(),
+                base_commit: review.base_commit,
+                remote,
+                spec,
+                test,
+                developer_config,
+            },
+            description,
+            reviewed_step,
+            changed_files,
+        })
+    }
+
+    /// A successful native graph can prepare, never approve, the next task.
+    /// The old worker still owns the project lease; reserve=false is only
+    /// used by this exact graph handoff and execution after explicit approval.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_developer_publication(
+        &self,
+        journey: &Journey,
+        task_id: u64,
+        run: Uuid,
+        commit: &str,
+        evidence: &TestEvidence,
+        stop: &Cancellation,
+        summary: &str,
+    ) -> Result<(), String> {
+        stop.check()?;
+        let prepared = self.prepare_publication_review(
+            &journey.project.id.to_string(),
+            &run.to_string(),
+            "test",
+            commit,
+            &journey.target.repository,
+            &journey.target.account,
+            &journey.target.base,
+            "Fix failing tests",
+            false,
+            Some(journey.config.clone()),
+        )?;
+        if prepared.pending.project != journey.project || prepared.pending.test != *evidence {
+            return Err("The verified developer artifact changed before PR review".into());
+        }
+        let mut state = self.lock();
+        if state.phase != Phase::Running
+            || state.task.as_ref().is_none_or(|task| task.id != task_id)
+        {
+            return Err("The developer task is no longer active".into());
+        }
+        stop.check()?;
+        // Finish and install the separately approved plan under the same
+        // foreground lock. No idle gap permits a stale worker to replace
+        // another task or lose a concurrent Stop request.
+        super::lifecycle::finish_state(
+            &mut state,
+            Phase::Completed,
+            None,
+            Some(summary.into()),
+            None,
+            true,
+        );
+        if state.phase != Phase::Completed {
+            return Ok(());
+        }
+        prepared.install(&mut state);
+        Ok(())
     }
 
     pub(super) fn run_pull_request_publication(&self, pending: Pending, stop: &Cancellation) {
@@ -223,9 +329,19 @@ impl Service {
                 .map_err(|_| "Workflow storage is unavailable")?
                 .clone()
                 .ok_or("Workflow storage is not configured")?;
-            let _support = directory
+            let support = directory
                 .parent()
                 .ok_or("Could not locate X's local data directory")?;
+            if let Some(expected) = &pending.developer_config {
+                let (configured_project, config) =
+                    ProjectTaskRegistry::new(support.to_path_buf(), home.clone())
+                        .test_suite(&project.id.to_string())?;
+                if configured_project != project || config != *expected {
+                    return Err(
+                        "The owner developer configuration changed after publication review".into(),
+                    );
+                }
+            }
             let manager = Manager::new(home.join(WORKTREE_FOLDER), home);
             if manager.github_remote_name(&project, &pending.spec.repository)? != pending.remote {
                 return Err("The reviewed GitHub remote changed before publication".into());
