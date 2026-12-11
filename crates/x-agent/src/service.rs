@@ -45,6 +45,7 @@ mod notices;
 mod planning;
 mod policy;
 mod project_commands;
+mod publication;
 mod request;
 pub mod roadmap;
 mod session_context;
@@ -292,6 +293,7 @@ struct State {
     artifact_review: Option<artifact_review::Binding>,
     pending_tests: Option<test_worktree::PendingTests>,
     pending_integration: Option<integration::PendingIntegration>,
+    pending_publication: Option<publication::Pending>,
     project_command: Option<project_commands::Pending>,
     create_workspace: bool,
     /// How to put back the last workflow run's changes.
@@ -356,6 +358,7 @@ pub struct Service {
     workflow_dirs: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     machine: Arc<Mutex<Arc<dyn crate::workflows::Host>>>,
     project_processes: Arc<crate::project_processes::Manager>,
+    github_publisher: Arc<dyn crate::github_publish::Publisher>,
 }
 
 fn now() -> u64 {
@@ -407,6 +410,7 @@ impl Service {
             artifact_review: None,
             pending_tests: None,
             pending_integration: None,
+            pending_publication: None,
             project_command: None,
             create_workspace: false,
             undo: vec![],
@@ -438,6 +442,7 @@ impl Service {
             workflow_dirs: Arc::new(Mutex::new(None)),
             machine: Arc::new(Mutex::new(Arc::new(crate::workflows::system::SystemHost))),
             project_processes: Arc::new(crate::project_processes::Manager::default()),
+            github_publisher: Arc::new(crate::github_publish::GhPublisher),
         }
     }
 

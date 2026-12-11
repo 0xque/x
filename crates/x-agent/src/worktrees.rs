@@ -173,6 +173,91 @@ impl Manager {
         }))
     }
 
+    pub(crate) fn github_remote_name(
+        &self,
+        project: &Project,
+        repository: &str,
+    ) -> Result<String, String> {
+        self.verify_project(project)?;
+        if !crate::github_read::repository_ok(repository) {
+            return Err("Enter an exact GitHub owner/repository".into());
+        }
+        let config = git(
+            &project.root,
+            &["config", "--local", "--get-regexp", r"^remote\..+\.url$"],
+        )
+        .map_err(|_| "The registered project has no configured GitHub remote")?;
+        let mut matches = Vec::new();
+        for line in config.lines() {
+            let Some((key, url)) = line.split_once(' ') else {
+                continue;
+            };
+            let Some(name) = key
+                .strip_prefix("remote.")
+                .and_then(|value| value.strip_suffix(".url"))
+            else {
+                continue;
+            };
+            if name.is_empty()
+                || name.starts_with('-')
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            {
+                continue;
+            }
+            let slug = [
+                "https://github.com/",
+                "git@github.com:",
+                "ssh://git@github.com/",
+            ]
+            .into_iter()
+            .find_map(|prefix| url.strip_prefix(prefix));
+            if slug.is_some_and(|slug| {
+                slug.strip_suffix(".git")
+                    .unwrap_or(slug)
+                    .eq_ignore_ascii_case(repository)
+            }) {
+                matches.push(name.to_owned());
+            }
+        }
+        matches.sort();
+        matches.dedup();
+        let name = match matches.as_slice() {
+            [name] => name,
+            [] => return Err("The registered project has no matching GitHub repository URL".into()),
+            _ => return Err("More than one Git remote matches that repository; choose a unique project remote first".into()),
+        };
+        // Check both effective fetch and push routes; a pushurl or insteadOf
+        // mapping must not silently redirect the exact reviewed repository.
+        for args in [
+            vec!["remote", "get-url", "--all", name.as_str()],
+            vec!["remote", "get-url", "--push", "--all", name.as_str()],
+        ] {
+            let urls = git(&project.root, &args)
+                .map_err(|_| "Could not resolve the reviewed remote's effective destination")?;
+            let mut urls = urls.lines();
+            let matches = urls.next().is_some_and(|url| {
+                [
+                    "https://github.com/",
+                    "git@github.com:",
+                    "ssh://git@github.com/",
+                ]
+                .into_iter()
+                .find_map(|prefix| url.strip_prefix(prefix))
+                .is_some_and(|slug| {
+                    slug.strip_suffix(".git")
+                        .unwrap_or(slug)
+                        .eq_ignore_ascii_case(repository)
+                })
+            });
+            if !matches || urls.next().is_some() {
+                return Err("The project's effective Git remote destination does not uniquely match the reviewed GitHub repository".into());
+            }
+        }
+        Ok(name.clone())
+    }
+
     pub(crate) fn has_ancestor(
         &self,
         project: &Project,

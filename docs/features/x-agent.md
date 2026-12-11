@@ -311,6 +311,16 @@ credential patterns in the path and title and asks for Work approval. This is
 fetches the page or forwards page contents. Direct tab and screen capture
 still require separately permissioned adapters.
 
+### Reviewed GitHub pull-request publication
+
+A tested coding artifact can be published only through a separate explicit review. X first reopens the owned worktree record and requires the current checkout to be clean, the recorded artifact commit to match exactly, and the recorded fixed-suite test evidence to be passing for that same commit.
+
+The publication review binds the registered project, coding run/node, immutable commit, exact GitHub owner/repository, authenticated account, base branch, generated publication branch and PR title. Approval grants a one-use PublishPullRequest scope. X then rechecks the artifact, test evidence, matching project remote and account immediately before the network write.
+
+Publication uses fixed argv only. X verifies the configured remote's effective fetch and push destinations, then builds a private temporary bare Git directory with read-only access to the reviewed commit's objects. This directory does not inherit repository remotes, URL rewrites, hooks, push refspecs, system/global Git configuration, or inherited Git overrides. The only transport is the exact GitHub HTTPS URL, with TLS verification, redirects disabled, and the official fixed gh credential helper. X never reads tokens. The non-force push uses one generated branch refspec; no tags or submodule pushes are allowed. X verifies that the reviewed base exists and generated branch is free before push, and reads the exact remote branch commit back before using a fixed GitHub PR creation endpoint. The resulting PR and independent read-back must agree on URL, number, open state, repository, head branch/commit, base repository/branch and author. No model-authored shell, caller-provided refspec, force push, merge/admin operation or automatic merge is supported.
+
+Cancellation before dispatch revokes publication. Stop is checked between bounded network operations. If an in-flight write cannot be undone, X preserves its observed success or reports the exact branch/commit as potentially partial. A failed publication is one-shot and cannot be re-approved or silently replayed; if a PR may have been created, the user must inspect the reviewed branch instead of automatically retrying.
+
 ### Owner-configured project tasks
 
 X now has a separate local task registry for developer commands associated with

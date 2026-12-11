@@ -31,6 +31,7 @@ impl Service {
             graph,
             tests,
             integration,
+            publication,
             project_command,
             artifact_review,
             stop,
@@ -105,6 +106,7 @@ impl Service {
                 s.graph_workflow.take(),
                 s.pending_tests.take(),
                 s.pending_integration.take(),
+                s.pending_publication.take(),
                 s.project_command.take(),
                 s.artifact_review.take(),
                 s.stop.clone(),
@@ -120,6 +122,9 @@ impl Service {
             }
             if let Some(integration) = integration {
                 return me.run_fast_forward(integration, &stop);
+            }
+            if let Some(publication) = publication {
+                return me.run_pull_request_publication(publication, &stop);
             }
             if let Some(command) = project_command {
                 return me.run_project_command(command, &stop);

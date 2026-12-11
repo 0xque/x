@@ -19,6 +19,7 @@ pub mod decision;
 mod decision_computer;
 pub mod desktop;
 pub mod edit;
+pub mod github_publish;
 pub mod github_read;
 pub mod grants;
 pub mod harness;

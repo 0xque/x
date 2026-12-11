@@ -106,6 +106,7 @@ impl State {
             artifact_review: None,
             pending_tests: None,
             pending_integration: None,
+            pending_publication: None,
             project_command: None,
             create_workspace: false,
             undo: self.undo.clone(),
@@ -127,6 +128,7 @@ impl State {
                     .is_some_and(|task| task.mode == Mode::Work))
             && self.workflow.is_none()
             && self.pending_integration.is_none()
+            && self.pending_publication.is_none()
             && self.project_command.is_none()
             && self.edit.is_none()
             && self.actions.is_empty()
@@ -141,6 +143,9 @@ impl State {
         }
         if let Some(integration) = &self.pending_integration {
             return vec![integration.project_root()];
+        }
+        if let Some(publication) = &self.pending_publication {
+            return vec![publication.project_root()];
         }
         self.task
             .as_ref()

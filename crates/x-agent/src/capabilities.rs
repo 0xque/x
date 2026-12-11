@@ -35,6 +35,11 @@ pub enum ParameterKind {
     TimePeriod,
     ProjectRef,
     TaskRef,
+    RunRef,
+    GitHubRepository,
+    GitHubAccount,
+    GitBranch,
+    GitCommit,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -56,6 +61,7 @@ pub enum OutputKind {
     Observation,
     WorkResult,
     LoopbackEndpoint,
+    PullRequest,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -85,6 +91,7 @@ pub enum Verification {
     OwnedFileWrite,
     Observation,
     DeliveryOnly,
+    RemoteReadback,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -332,6 +339,18 @@ impl Capability {
                         },
                     }
                 }
+                Requirement::GitHubWrite => Availability {
+                    state: if crate::tools::which("gh").is_some() {
+                        AvailabilityState::NeedsRuntime
+                    } else {
+                        AvailabilityState::Unavailable
+                    },
+                    reason: if crate::tools::which("gh").is_some() {
+                        "installed GitHub CLI, exact account and matching project remote are rechecked at publication".into()
+                    } else {
+                        "GitHub CLI is unavailable".into()
+                    },
+                },
                 Requirement::CodingSession => Availability {
                     state: AvailabilityState::NeedsRuntime,
                     reason:
@@ -1046,6 +1065,34 @@ registry! {
         timeout_secs: 5,
         undo: Undo::None,
         preconditions: "The process must already be owned by X under the exact registered project/task key.",
+    };
+    PUBLISH_PULL_REQUEST: Action::PublishPullRequest { .. } => Capability {
+        id: "developer.github.publish_pr",
+        category: "Developer",
+        title: "Publish reviewed pull request",
+        description: "Push one generated branch for an exact tested X-owned artifact and create one GitHub pull request after separate approval.",
+        example: "",
+        parameters: &[
+            Parameter { name: "project", kind: ParameterKind::ProjectRef, description: "Exact registered project UUID" },
+            Parameter { name: "run", kind: ParameterKind::RunRef, description: "Exact X coding run UUID" },
+            Parameter { name: "task", kind: ParameterKind::TaskRef, description: "Exact tested artifact node ID" },
+            Parameter { name: "repository", kind: ParameterKind::GitHubRepository, description: "Exact owner/repository matching one configured project remote" },
+            Parameter { name: "account", kind: ParameterKind::GitHubAccount, description: "Exact authenticated GitHub login expected at execution" },
+            Parameter { name: "base", kind: ParameterKind::GitBranch, description: "Explicit PR base branch" },
+            Parameter { name: "branch", kind: ParameterKind::GitBranch, description: "X-generated publication branch; never caller refspec" },
+            Parameter { name: "commit", kind: ParameterKind::GitCommit, description: "Exact tested immutable artifact commit" },
+            Parameter { name: "title", kind: ParameterKind::Text, description: "Owner-reviewed PR title, 1-160 printable characters" },
+        ],
+        outputs: &[Output { name: "pull_request", kind: OutputKind::PullRequest, description: "PR URL/number re-read from GitHub and bound to the exact reviewed head/base/account" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::GitHubWrite],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::RemoteReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 120,
+        undo: Undo::None,
+        preconditions: "Exact clean recorded artifact and passing test evidence must still match; matching GitHub remote/account are rechecked; no force push or merge.",
     };
     COMPUTER: Action::Computer { .. } => Capability {
         id: "computer.operate",

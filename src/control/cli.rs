@@ -1693,6 +1693,72 @@ mod tests {
     }
 
     #[test]
+    fn pull_request_publication_cli_requires_explicit_review_coordinates() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        let parsed = Args::try_parse_from([
+            "hex",
+            "agent",
+            "publish-pull-request",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "123e4567-e89b-12d3-a456-426614174001",
+            "test",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "owner/repo",
+            "--account",
+            "owner",
+            "--base",
+            "main",
+            "--title",
+            "Fix tested behavior",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::PublishPullRequest {
+                    project,
+                    run_id,
+                    task_id,
+                    commit,
+                    repository,
+                    account,
+                    base,
+                    title,
+                    ..
+                }
+            } if project == "123e4567-e89b-12d3-a456-426614174000"
+                && run_id == "123e4567-e89b-12d3-a456-426614174001"
+                && task_id == "test"
+                && commit == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                && repository == "owner/repo"
+                && account == "owner"
+                && base == "main"
+                && title == "Fix tested behavior"
+        ));
+        assert!(
+            Args::try_parse_from([
+                "hex",
+                "agent",
+                "publish-pull-request",
+                "p",
+                "r",
+                "n",
+                "c",
+                "owner/repo",
+            ])
+            .is_err(),
+            "account, base and title are mandatory owner-reviewed publication inputs"
+        );
+    }
+
+    #[test]
     fn openrouter_key_validation_never_echoes_secret_values() {
         assert_eq!(
             validate_agent_key(b"sk-test-valid\n").unwrap(),
