@@ -28,6 +28,8 @@ pub(super) enum Kind {
     RunAction,
     Opencode,
     TypeText,
+    /// Graph-only dependency steps are never authorable in the saved workflow editor.
+    InternalReadOnly,
 }
 
 const KINDS: [Kind; 12] = [
@@ -60,6 +62,7 @@ impl Kind {
             Self::RunAction => "Run X action",
             Self::Opencode => "OpenCode task",
             Self::TypeText => "Insert text into new editor",
+            Self::InternalReadOnly => "Internal dependency (read-only)",
         }
     }
 
@@ -95,6 +98,7 @@ impl Kind {
             Self::CloseOpenedWindow => Some("step-1 (earlier opening step ID)"),
             Self::Opencode => Some("What OpenCode should do"),
             Self::TypeText => Some("Literal text to insert"),
+            Self::InternalReadOnly => None,
             _ => None,
         }
     }
@@ -114,6 +118,8 @@ pub(super) struct StepEd {
     text: TextEdit,
     /// OpenCode folder or the earlier editor step ID for inserting text.
     folder: TextEdit,
+    /// Preserve graph-only actions exactly if they ever reach this defensive editor path.
+    internal: Option<StepAction>,
 }
 
 impl StepEd {
@@ -127,6 +133,7 @@ impl StepEd {
             pick: 0,
             text: TextEdit::default(),
             folder: TextEdit::default(),
+            internal: None,
         }
     }
 
@@ -193,6 +200,11 @@ impl StepEd {
             StepAction::RunAction { phrase } => {
                 ed.kind = Kind::RunAction;
                 ed.text.text = phrase.clone();
+            }
+            StepAction::FindRecentFile { .. } | StepAction::OpenFoundFile { .. } => {
+                ed.kind = Kind::InternalReadOnly;
+                ed.text.text = step.action.describe();
+                ed.internal = Some(step.action.clone());
             }
             StepAction::TypeText { opened_by, text } => {
                 ed.kind = Kind::TypeText;
@@ -264,6 +276,10 @@ impl StepEd {
                 goal: self.text.text.trim().into(),
                 directory: self.folder.text.trim().into(),
             },
+            Kind::InternalReadOnly => self
+                .internal
+                .clone()
+                .expect("internal workflow editor step retains its typed action"),
         };
         // Settings the editor has no control for (timeouts, requirements) survive a save.
         let (requires, timeout_secs, on_failure) = old

@@ -159,6 +159,20 @@ pub enum Action {
     Folder {
         directory: String,
     },
+    /// Find exactly one ordinary PDF in Downloads by local modification date.
+    /// Remote planners cannot construct filesystem queries.
+    #[serde(skip_deserializing)]
+    FindRecentFile {
+        extension: String,
+        period: String,
+    },
+    /// Find exactly one recent file and open that verified result. The service
+    /// compiles this composite request into a dependency graph.
+    #[serde(skip_deserializing)]
+    OpenRecentFile {
+        extension: String,
+        period: String,
+    },
     /// Operates one app's window by reading its accessibility tree: click, type, navigate,
     /// verify. Always needs the person's scoped permission.
     Computer {
@@ -214,6 +228,7 @@ pub enum Requirement {
     SystemAudio,
     SystemBrightness,
     SystemMedia,
+    ScopedFiles,
     CodingSession,
 }
 
@@ -239,6 +254,12 @@ impl Action {
             Self::Opencode => "Open OpenCode in a new temporary folder".to_string(),
             Self::Terminal { directory } => format!("Open a terminal in {directory}"),
             Self::Folder { directory } => format!("Open folder {directory}"),
+            Self::FindRecentFile { extension, period } => {
+                format!("Find one {extension} file in Downloads modified {period}")
+            }
+            Self::OpenRecentFile { extension, period } => {
+                format!("Find and open one {extension} file in Downloads modified {period}")
+            }
             Self::Copy { text } => {
                 format!(
                     "Copy {} selected characters to the clipboard",
@@ -310,6 +331,15 @@ impl Action {
                 }
             }
             Self::Copy { text } => crate::clipboard::validate(text)?,
+            Self::FindRecentFile { extension, period }
+            | Self::OpenRecentFile { extension, period } => {
+                if !extension.eq_ignore_ascii_case("pdf") || period != "yesterday" {
+                    return Err(
+                        "Recent-file voice actions currently support PDF files from yesterday only"
+                            .into(),
+                    );
+                }
+            }
             Self::Terminal { directory } | Self::Folder { directory } => {
                 crate::workflows::paths::check(directory, &crate::workflows::paths::home()?)?;
             }
@@ -432,6 +462,9 @@ impl Action {
             Self::BrowserTab { .. } => Err("Browser tab shortcuts run locally".into()),
             Self::System { .. } => Err("System controls run locally".into()),
             Self::Copy { .. } => Err("Copy runs through the clipboard helper".into()),
+            Self::FindRecentFile { .. } | Self::OpenRecentFile { .. } => {
+                Err("Recent-file actions run through the reviewed dependency graph".into())
+            }
             Self::Terminal { directory } => {
                 terminal_argv(std::path::Path::new(directory), None, resolve)
             }
@@ -988,8 +1021,33 @@ fn screenshot_request(utterance: &str) -> Option<Action> {
     Some(Action::Screenshot { mode: mode.into() })
 }
 
+fn recent_file_request(text: &str) -> Option<Action> {
+    let lower = text.trim().to_ascii_lowercase();
+    let action = match lower.as_str() {
+        "find the pdf i downloaded yesterday"
+        | "find the pdf downloaded yesterday"
+        | "find my pdf from yesterday" => Action::FindRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        },
+        "open the pdf i downloaded yesterday"
+        | "open the pdf downloaded yesterday"
+        | "find the pdf i downloaded yesterday and open it"
+        | "find the pdf downloaded yesterday and open it"
+        | "find my pdf from yesterday and open it" => Action::OpenRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        },
+        _ => return None,
+    };
+    Some(action)
+}
+
 fn parse_one(text: &str) -> Option<Vec<Action>> {
     let text = text.trim().trim_end_matches(['?', '.', '!', ' ']);
+    if let Some(action) = recent_file_request(text) {
+        return Some(vec![action]);
+    }
     if let Some(req) = crate::wm::parse::parse(text) {
         return Some(vec![Action::Window {
             op: req.op,

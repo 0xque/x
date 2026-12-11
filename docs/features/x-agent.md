@@ -1198,6 +1198,31 @@ launch/focus/move operations, numbered workspace switching and ordered
 registered browser/system steps; unsupported dependency shapes fail closed
 rather than being approximated.
 
+### Scoped recent-file dependencies
+
+The bounded local phrase "open the PDF I downloaded yesterday" is implemented as
+two reviewed DAG nodes rather than as a guessed path. The first node scans only
+the ordinary local Downloads folder (maximum 4,000 entries, depth two), considers
+ordinary non-symlink, non-executable PDF files, and requires exactly one match.
+It reads filesystem metadata only; file contents are never opened by discovery.
+
+In this first slice, "downloaded yesterday" deliberately means the file's local
+filesystem modification date is yesterday in the machine's local timezone. X
+does not claim to know browser download history or original download time.
+
+The producer emits a typed FileKey containing the canonical path, length,
+modification timestamp and, on Unix, device/inode identity. The dependent open
+node must receive that verified producer output. Immediately before calling the
+local system file opener, X rechecks that the path remains inside Downloads and
+that the whole FileKey is unchanged. Multiple matches, no matches, symlinks,
+executable-looking files, moved/replaced files or changed metadata fail closed.
+A successful system-opener dispatch remains labelled launched/unverified; X does
+not claim that the PDF viewer rendered the document.
+
+These filesystem actions are local-only parser actions and are excluded from
+remote planner deserialization. The choice-only Decider therefore cannot invent
+a path, extension, time range or filesystem operation.
+
 ## X Quick (local action search)
 
 The Agent pane's **Quick** tab searches the existing approved app registry,

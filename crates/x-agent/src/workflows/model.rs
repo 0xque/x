@@ -106,6 +106,18 @@ pub enum StepAction {
     RunAction {
         phrase: String,
     },
+    /// Internal graph producer for one exact recent-file identity.
+    #[serde(skip_deserializing)]
+    FindRecentFile {
+        extension: String,
+        period: String,
+    },
+    /// Internal graph consumer. The file path is never stored here; execution
+    /// can use only the exact FileKey proved by the named predecessor.
+    #[serde(skip_deserializing)]
+    OpenFoundFile {
+        found_by: String,
+    },
     /// An OpenCode run in a folder, under OpenCode's own permission gates.
     OpencodeTask {
         goal: String,
@@ -129,6 +141,8 @@ impl StepAction {
             Self::WaitForWindow { .. } => vec!["window.list"],
             Self::CloseOpenedWindow { .. } => vec!["window.close"],
             Self::TypeText { .. } => vec!["input.type"],
+            Self::FindRecentFile { .. } => vec!["files.find_recent"],
+            Self::OpenFoundFile { .. } => vec!["files.open_recent"],
             Self::RunAction { phrase } => tools::plan_rules(phrase)
                 .map(|actions| {
                     actions
@@ -165,6 +179,12 @@ impl StepAction {
             Self::TypeText { opened_by, .. } => {
                 format!("Insert text into the editor opened by {opened_by}")
             }
+            Self::FindRecentFile { extension, period } => {
+                format!("Find one {extension} file in Downloads modified {period}")
+            }
+            Self::OpenFoundFile { found_by } => {
+                format!("Open the exact file proved by step {found_by}")
+            }
             Self::RunAction { phrase } => format!("Run: {phrase}"),
             Self::OpencodeTask { goal, directory } => {
                 format!("OpenCode in {directory}: {goal}")
@@ -180,6 +200,8 @@ impl StepAction {
                 "launches an app"
             }
             Self::OpenUrl { .. } => "opens a website",
+            Self::FindRecentFile { .. } => "reads bounded local file metadata in Downloads",
+            Self::OpenFoundFile { .. } => "opens one exact verified ordinary local file",
             Self::TypeText { .. } => "inserts text into a local text editor",
             Self::RunAction { .. } => "runs an X action",
             Self::CloseOpenedWindow { .. } => "closes a window opened by this run",
@@ -239,6 +261,7 @@ impl Workflow {
                 step.action,
                 StepAction::OpenUrl { .. }
                     | StepAction::RunAction { .. }
+                    | StepAction::OpenFoundFile { .. }
                     | StepAction::TypeText { .. }
                     | StepAction::OpencodeTask { .. }
                     | StepAction::CloseOpenedWindow { .. }
@@ -405,6 +428,19 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
             }
         }
         StepAction::TypeText { text, .. } => check_text("The literal text", text),
+        StepAction::FindRecentFile { extension, period } => tools::Action::FindRecentFile {
+            extension: extension.clone(),
+            period: period.clone(),
+        }
+        .validate()
+        .map(drop),
+        StepAction::OpenFoundFile { found_by } => {
+            if slug_ok(found_by) {
+                Ok(())
+            } else {
+                Err("The file-producing step id is invalid".into())
+            }
+        }
         StepAction::RunAction { phrase } => {
             check_text("The action phrase", phrase)?;
             let actions = tools::plan_rules(phrase)
@@ -487,6 +523,13 @@ mod capability_registry_tests {
             StepAction::TypeText {
                 opened_by: "editor".into(),
                 text: "hello".into(),
+            },
+            StepAction::FindRecentFile {
+                extension: "pdf".into(),
+                period: "yesterday".into(),
+            },
+            StepAction::OpenFoundFile {
+                found_by: "find-file".into(),
             },
             StepAction::RunAction {
                 phrase: "mute audio".into(),

@@ -28,6 +28,7 @@ pub mod phase;
 pub mod planner;
 pub mod projects;
 pub mod quick;
+pub mod recent_files;
 pub mod screenshots;
 pub mod service;
 pub mod session_links;

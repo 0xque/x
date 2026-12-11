@@ -491,3 +491,145 @@ fn launched_window_becomes_typed_from_node_output_for_exact_dependent_move() {
         "the dependent move must target the exact observed launch output"
     );
 }
+
+#[cfg(unix)]
+fn set_fixture_yesterday(path: &std::path::Path) {
+    use chrono::{Local, TimeZone};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let yesterday = Local::now().date_naive().pred_opt().unwrap();
+    let local_noon = Local
+        .from_local_datetime(&yesterday.and_hms_opt(12, 0, 0).unwrap())
+        .single()
+        .unwrap();
+    let stamp = libc::timespec {
+        tv_sec: local_noon.timestamp(),
+        tv_nsec: 0,
+    };
+    let times = [stamp, stamp];
+    let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: path is a valid NUL-terminated local path and times contains
+    // two initialized timestamps. The fixture is owned by this test.
+    let status = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) };
+    assert_eq!(status, 0, "could not set fixture modification time");
+}
+
+#[cfg(unix)]
+#[test]
+fn recent_file_dependency_opens_only_the_exact_unchanged_producer_output() {
+    for change_after_find in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let downloads = directory.path().join("Downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let file = downloads.join("report.pdf");
+        std::fs::write(&file, b"reviewed pdf fixture").unwrap();
+        set_fixture_yesterday(&file);
+
+        let graph = Graph {
+            version: crate::workflows::dag::PROOF_VERSION,
+            id: "recent-file-open".into(),
+            name: "Recent file open".into(),
+            triggers: vec![],
+            roadmap: None,
+            nodes: vec![
+                Node {
+                    id: "find-file".into(),
+                    after: vec![],
+                    requires: vec![],
+                    requires_verified: vec![],
+                    required_change: None,
+                    required_commit: false,
+                    inputs: vec![],
+                    job: Job::Desktop {
+                        action: StepAction::FindRecentFile {
+                            extension: "pdf".into(),
+                            period: "yesterday".into(),
+                        },
+                    },
+                    on_failure: OnFailure::Stop,
+                },
+                Node {
+                    id: "open-file".into(),
+                    after: vec![],
+                    requires: vec![],
+                    requires_verified: vec!["find-file".into()],
+                    required_change: None,
+                    required_commit: false,
+                    inputs: vec![],
+                    job: Job::Desktop {
+                        action: StepAction::OpenFoundFile {
+                            found_by: "find-file".into(),
+                        },
+                    },
+                    on_failure: OnFailure::Stop,
+                },
+            ],
+        };
+        let host = Arc::new(Fake::new());
+        let cfg = Config {
+            home: directory.path().into(),
+            poll: Duration::from_millis(1),
+        };
+        let plans = prepare(&graph, host.as_ref(), &cfg).unwrap();
+        assert_eq!(plans.len(), 2);
+        assert!(matches!(
+            plans[1].target,
+            Target::FileFromNode { ref node } if node == "find-file"
+        ));
+
+        let run = Uuid::new_v4();
+        let grants = Arc::new(Grants::default());
+        let mut approved = Vec::new();
+        for plan in plans {
+            let receipt = grants
+                .issue(
+                    Permission::QueueDesktop,
+                    plan.scope(run, None).unwrap(),
+                    Duration::from_secs(120),
+                    1,
+                    true,
+                )
+                .unwrap();
+            approved.push((plan, receipt));
+        }
+        let executor = DesktopExecutor::new(
+            run,
+            approved,
+            host.clone(),
+            cfg,
+            Arc::new(|_| Ok(Box::new(()))),
+            grants,
+            Arc::new(Journal::new(directory.path().join("journal"))),
+        )
+        .unwrap();
+
+        assert_eq!(
+            executor.execute(graph.nodes[0].clone(), Cancellation::default()),
+            Outcome::Verified
+        );
+        let observed = executor.execution("find-file").unwrap();
+        assert_eq!(observed.state, crate::tools::EffectState::Observed);
+        assert_eq!(
+            observed.evidence,
+            Some(crate::tools::EffectEvidence::LocalFileMetadataObservation)
+        );
+
+        if change_after_find {
+            std::fs::write(&file, b"changed after discovery and before open").unwrap();
+        }
+        let outcome = executor.execute(graph.nodes[1].clone(), Cancellation::default());
+        if change_after_find {
+            assert_eq!(outcome, Outcome::Failed);
+            assert!(
+                host.log()
+                    .iter()
+                    .all(|entry| !entry.starts_with("open file")),
+                "stale metadata must prevent the local opener"
+            );
+        } else {
+            assert_eq!(outcome, Outcome::Launched);
+            assert_eq!(host.log(), ["open file report.pdf"]);
+        }
+    }
+}

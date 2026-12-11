@@ -120,7 +120,67 @@ fn clauses_from_actions(actions: &[Action]) -> Option<Vec<Clause>> {
     )
 }
 
+fn recent_file_graph(action: &Action) -> Result<Option<Graph>, String> {
+    let (extension, period, open) = match action {
+        Action::FindRecentFile { extension, period } => (extension, period, false),
+        Action::OpenRecentFile { extension, period } => (extension, period, true),
+        _ => return Ok(None),
+    };
+    action.clone().validate()?;
+    let find_id = "find-file".to_string();
+    let mut nodes = vec![Node {
+        id: find_id.clone(),
+        after: vec![],
+        requires: vec![],
+        requires_verified: vec![],
+        required_change: None,
+        required_commit: false,
+        inputs: vec![],
+        job: Job::Desktop {
+            action: StepAction::FindRecentFile {
+                extension: extension.clone(),
+                period: period.clone(),
+            },
+        },
+        on_failure: OnFailure::Stop,
+    }];
+    if open {
+        nodes.push(Node {
+            id: "open-file".into(),
+            after: vec![],
+            requires: vec![],
+            requires_verified: vec![find_id.clone()],
+            required_change: None,
+            required_commit: false,
+            inputs: vec![],
+            job: Job::Desktop {
+                action: StepAction::OpenFoundFile { found_by: find_id },
+            },
+            on_failure: OnFailure::Stop,
+        });
+    }
+    let graph = Graph {
+        version: dag::PROOF_VERSION,
+        id: format!("file-{}", uuid::Uuid::new_v4().simple()),
+        name: if open {
+            "Open recent local PDF".into()
+        } else {
+            "Find recent local PDF".into()
+        },
+        triggers: vec![],
+        roadmap: None,
+        nodes,
+    };
+    graph.validate()?;
+    Ok(Some(graph))
+}
+
 pub(super) fn compile(input: &str, planned: &[Action]) -> Result<Option<Graph>, String> {
+    if let [action] = planned
+        && let Some(graph) = recent_file_graph(action)?
+    {
+        return Ok(Some(graph));
+    }
     let clauses = clauses_from_utterance(input)
         .or_else(|| clauses_from_actions(planned))
         .unwrap_or_default();
@@ -386,6 +446,28 @@ mod tests {
         ));
         assert_eq!(graph.nodes[2].requires, ["step-2"]);
         assert_eq!(graph.nodes[2].requires_verified, ["step-1"]);
+    }
+
+    #[test]
+    fn recent_file_open_is_a_verified_file_dependency_not_a_precomputed_path() {
+        let actions = tools::plan_rules("open the pdf i downloaded yesterday").unwrap();
+        let graph = compile("open the pdf i downloaded yesterday", &actions)
+            .unwrap()
+            .unwrap();
+        assert_eq!(graph.nodes.len(), 2);
+        assert!(matches!(
+            &graph.nodes[0].job,
+            Job::Desktop {
+                action: StepAction::FindRecentFile { extension, period }
+            } if extension == "pdf" && period == "yesterday"
+        ));
+        assert_eq!(graph.nodes[1].requires_verified, ["find-file"]);
+        assert!(matches!(
+            &graph.nodes[1].job,
+            Job::Desktop {
+                action: StepAction::OpenFoundFile { found_by }
+            } if found_by == "find-file"
+        ));
     }
 
     #[test]

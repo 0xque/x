@@ -264,6 +264,26 @@ impl Graph {
                     );
                 }
             }
+            if let Job::Desktop {
+                action: StepAction::OpenFoundFile { found_by },
+            } = &node.job
+            {
+                let source = self.nodes.iter().find(|source| &source.id == found_by);
+                if !source.is_some_and(|source| {
+                    matches!(
+                        &source.job,
+                        Job::Desktop {
+                            action: StepAction::FindRecentFile { .. }
+                        }
+                    )
+                }) || !self.depends_on(&node.id, found_by)
+                {
+                    return Err(
+                        "Opening a discovered file requires an explicit verified recent-file predecessor"
+                            .into(),
+                    );
+                }
+            }
             let mut inputs = HashSet::new();
             for input in &node.inputs {
                 let source = self
