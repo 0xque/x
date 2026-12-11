@@ -4,16 +4,21 @@
 
 use std::collections::HashMap;
 use std::fs;
+#[cfg(unix)]
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+#[cfg(unix)]
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
+#[cfg(unix)]
 use url::{Host, Url};
 use uuid::Uuid;
 
@@ -21,9 +26,13 @@ use crate::cancellation::Cancellation;
 use crate::project_tasks::ProjectTask;
 use crate::projects::Project;
 
+#[cfg(unix)]
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(unix)]
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+#[cfg(unix)]
 const POLL: Duration = Duration::from_millis(100);
+#[cfg(unix)]
 const MAX_HTTP_HEAD: usize = 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -150,41 +159,39 @@ impl Manager {
             .readiness
             .as_deref()
             .ok_or("Long-running project task has no readiness URL")?;
-        let endpoint = ReadyEndpoint::parse(readiness)?;
-        let root = project
-            .root
-            .canonicalize()
-            .map_err(|_| "Registered project root is unavailable")?;
-        if root != project.root {
-            return Err("Registered project root changed after review".into());
-        }
-
-        let key = Key {
-            project: project.id,
-            task: task.id.clone(),
-        };
-        {
-            let mut running = self
-                .running
-                .lock()
-                .map_err(|_| "Project process storage is unavailable")?;
-            reap_finished(&mut running);
-            if running.contains_key(&key) {
-                return Err("That project task is already running".into());
-            }
-        }
 
         #[cfg(not(unix))]
         {
-            let _ = (endpoint, root, key);
-            return Err(
-                "Owned long-running project processes are not implemented on this platform".into(),
-            );
+            let _ = (project, task, executable, readiness);
+            Err("Owned long-running project processes are not implemented on this platform".into())
         }
 
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
+
+            let endpoint = ReadyEndpoint::parse(readiness)?;
+            let root = project
+                .root
+                .canonicalize()
+                .map_err(|_| "Registered project root is unavailable")?;
+            if root != project.root {
+                return Err("Registered project root changed after review".into());
+            }
+            let key = Key {
+                project: project.id,
+                task: task.id.clone(),
+            };
+            {
+                let mut running = self
+                    .running
+                    .lock()
+                    .map_err(|_| "Project process storage is unavailable")?;
+                reap_finished(&mut running);
+                if running.contains_key(&key) {
+                    return Err("That project task is already running".into());
+                }
+            }
 
             let mut command = Command::new(executable.path());
             command
@@ -352,12 +359,14 @@ fn terminate_owned(child: &mut Child) {
     let _ = child.wait();
 }
 
+#[cfg(unix)]
 struct ReadyEndpoint {
     host_header: String,
     address: SocketAddr,
     target: String,
 }
 
+#[cfg(unix)]
 impl ReadyEndpoint {
     fn parse(raw: &str) -> Result<Self, String> {
         let url = Url::parse(raw).map_err(|_| "Configured readiness URL is invalid")?;
@@ -425,10 +434,40 @@ impl ReadyEndpoint {
 }
 
 #[cfg(all(test, unix))]
+pub(crate) fn test_readiness_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback fixture");
+    let port = listener.local_addr().expect("fixture address").port();
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking loopback fixture");
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    port
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn test_sleep_argv() -> Vec<String> {
+    vec!["sleep".into(), "30".into()]
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
-
     fn fixture() -> (tempfile::TempDir, Project, ProjectTask) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
@@ -440,23 +479,12 @@ mod tests {
             aliases: vec![],
             git_common_dir: None,
         };
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = test_readiness_port();
         let task = ProjectTask {
             project_id: project.id,
             id: "dev".into(),
             name: "Development server".into(),
-            argv: vec![
-                "python3".into(),
-                "-m".into(),
-                "http.server".into(),
-                port.to_string(),
-                "--bind".into(),
-                "127.0.0.1".into(),
-            ],
+            argv: test_sleep_argv(),
             readiness: Some(format!("http://127.0.0.1:{port}/")),
         };
         (temp, project, task)
@@ -490,11 +518,7 @@ mod tests {
     #[test]
     fn stop_during_readiness_kills_the_owned_process_group() {
         let (_temp, project, mut task) = fixture();
-        task.argv = vec![
-            "python3".into(),
-            "-c".into(),
-            "import time; time.sleep(30)".into(),
-        ];
+        task.readiness = Some("http://127.0.0.1:1/".into());
         let manager = Manager::default();
         let executable = Manager::prepare(&project, &task).unwrap();
         let stop = Cancellation::default();
