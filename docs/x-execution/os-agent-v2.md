@@ -199,7 +199,8 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-013 | Supervised configured project task execution | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | project_processes.rs, DAG ProjectTask job, project_task_exec.rs, dedicated queue/start grants, project resource serialization | Real loopback server readiness, metadata/executable revalidation, cancellation-during-readiness process-group reap, service start/stop voice journey, scheduler serialization | Linux-only kernel TCP peer ownership and shared unreaped-leader process-group cleanup; other platforms are unavailable until equivalent proof exists. |
 | V2-014 | Verified project readiness → browser handoff | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | internal browser.open_loopback, graph-only OpenProjectTaskEndpoint, shared typed Started output, exact live-process recheck | Real start→ready→browser service journey, stale/foreign output refusal, per-instance identity, fresh kernel TCP peer and HTTP proof at dispatch, strict loopback parser and remote-planner construction denial | Only explicit HTTP 127.0.0.1/::1 endpoints with ports; public URL policy remains unchanged; browser rendering is not claimed |
 | V2-015 | Reviewed GitHub pull-request publication | Published in stacked PR #256; hardened publication transport under verification | github_publish.rs, github_publish/transport.rs, service/publication.rs, exact tested worktree review, generated non-force branch, GitHub account/remote/base binding, effective remote binding, isolated HTTPS push, exact PR identity read-back | Spec/argv/URL validation, exact tested-artifact review, stale checkout refusal, cancellation and one-shot failure replay regressions, CLI parse coverage, full core/native gates | Creates one reviewed PR only; never merges/admin-pushes/force-pushes. Hosted CI inspection and natural-language end-to-end coding-to-PR orchestration remain subsequent slices |
-| V2-016 | Exact-head hosted CI inspection | Implemented on next stacked branch; publication evidence recorded after gates | existing github_read.rs bounded PR reader, developer.github.inspect_ci, native github-ci CLI | Exact head mismatch refusal, passing/failing/pending/unknown/truncated/no-check conservative aggregation, remote-planner denial, no logs/annotations/tokens, full core/native gates | Read-only metadata snapshot only; never treated as code correctness, merge authorization or permission to write |
+| V2-016 | Exact-head hosted CI inspection | Published in stacked PR #257; current-head verification in progress | existing github_read.rs bounded PR reader, developer.github.inspect_ci, native github-ci CLI | Exact head mismatch refusal, passing/failing/pending/unknown/truncated/no-check conservative aggregation, remote-planner denial, no logs/annotations/tokens, full core/native gates | Read-only metadata snapshot only; never treated as code correctness, merge authorization or permission to write |
+| V2-017 | Owner-configured spoken coding-to-PR journey | Implemented on feat/x-developer-journey-reviewed-v2-20261211 | project_tasks.rs fixed suite and publication target, service/developer_journey.rs, existing committed-artifact DAG, atomic publication-review handoff | Exact grammar, real fixture Git commits and Cargo tests, fake-publisher approval/failure/config-change/Stop boundaries, unchanged primary checkout; 832 core tests + corpus passed, strict Clippy and formatting clean | Requires owner project/suite/repository/account/base, independent passing exact artifact and second explicit approval. Live provider, installed microphone and actual remote publication remain acceptance gates |
 
 ## Reproducible checks and evidence
 
@@ -331,6 +332,18 @@ Local fixture tests verify isolation, changed remote refusal and the one-shot
 review/cancellation boundary; a real authorized fixture-repository write
 remains an acceptance gate.
 
+### Stack portability and verification updates
+
+The shared process instance UUID is used by all platforms, including refusal
+stubs. The initial Linux ownership hardening passed native tests but Windows
+caught an unnecessary Unix-only import. The identical one-line fix is on
+current PR heads #255 `4ccb56626a767a60d24b56e9c6c9dd54f8881031`,
+#256 `60364718f690b88e258d5a4a9256d100b274853b`, and #257
+`cf0a19f2d752746b940ddb7cafd757f2ac9748a9`. Exact-head hosted gates
+were restarted. Before that portability fix, #255 passed 809 library tests,
+#256 passed 821, and #257 passed 824, each plus the corpus test and strict
+core Clippy. Final hosted results must be checked on the actual merge head.
+
 ## Remaining roadmap and completion gates
 
 | Milestone | Deliverable and acceptance gate |
@@ -340,7 +353,7 @@ remains an acceptance gate.
 | 3. Dependency-aware spoken plans | Launch→verified exact window→focus/move is published in PR #252, recent-file→exact FileKey→open in #253, and configured project task metadata in #254. The current stack implements reviewed project→configured task→verified loopback readiness→browser handoff. Remaining gate in this milestone is bounded conditions and broader typed dependency shapes |
 | 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
 | 5. Context, files and browser | First scoped file reference is implemented: one Downloads PDF by local modification date, exact identity recheck, no content read, symlink/executable/ambiguity refusal. Remaining: broader scoped paths, reviewed file-change previews, richer recent references, accessible browser state and stale-field protection |
-| 6. Developer and GitHub workflow | Linux TCP peer-verified supervised project tasks and loopback handoff are in #255; reviewed immutable tested-artifact PR publication with isolated push transport is in #256. The current stack adds exact-head read-only CI inspection with conservative status aggregation and no log/token access. Remaining: natural-language coding-to-review-to-publication orchestration and a real authorized fixture-repository journey |
+| 6. Developer and GitHub workflow | Linux TCP peer-verified supervised project tasks and loopback handoff are in #255; reviewed immutable tested-artifact PR publication with isolated push transport is in #256. The current stack adds exact-head read-only CI inspection with conservative status aggregation and no log/token access. The spoken developer journey now connects registered project and owner-configured test suite/PR target to the existing isolated artifact DAG and a separate exact publication review. Remaining: live provider/installed voice acceptance, actual remote publication proof and broader developer intent grammar |
 | 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |
 | 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
 | 9. Silent native interface | Talkback retired in milestone 2 stack; remaining work is default audio review, compact progress/approval/error surfaces, richer catalog/workflow/integration settings, keyboard/reduced-motion/accessibility and native goldens |

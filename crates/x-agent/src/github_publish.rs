@@ -313,18 +313,22 @@ impl Publisher for GhPublisher {
     }
 }
 
-pub fn validate_spec(spec: &Spec) -> Result<(), String> {
-    if !crate::github_read::repository_ok(&spec.repository) {
+pub(crate) fn validate_target(repository: &str, account: &str, base: &str) -> Result<(), String> {
+    if !crate::github_read::repository_ok(repository) {
         return Err("Enter an exact GitHub owner/repository".into());
     }
-    if !account_ok(&spec.account) {
+    if !account_ok(account) {
         return Err("Enter the exact GitHub account login".into());
     }
-    if !branch_ok(&spec.base)
-        || !branch_ok(&spec.branch)
-        || !spec.branch.starts_with("x/")
-        || spec.base == spec.branch
-    {
+    if !branch_ok(base) {
+        return Err("Enter a valid exact GitHub base branch".into());
+    }
+    Ok(())
+}
+
+pub fn validate_spec(spec: &Spec) -> Result<(), String> {
+    validate_target(&spec.repository, &spec.account, &spec.base)?;
+    if !branch_ok(&spec.branch) || !spec.branch.starts_with("x/") || spec.base == spec.branch {
         return Err("GitHub base and publication branch names are invalid or identical".into());
     }
     if !crate::worktrees::valid_commit(&spec.commit) {

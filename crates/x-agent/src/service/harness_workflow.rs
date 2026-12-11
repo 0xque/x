@@ -20,6 +20,7 @@ use crate::workflows::scheduler::{self, JobStops, NodeUpdate, Outcome};
 use crate::worktrees::Manager;
 
 use super::corrections::Binding;
+use super::developer_journey::Journey;
 use super::edit::{step, task};
 use super::{AuditKind, Cancellation, Phase, Review, Service, Task, audit_best_effort, busy, emit};
 
@@ -61,6 +62,7 @@ pub(super) struct PendingGraph {
     project_tasks: Vec<PreparedProjectTask>,
     correction: Option<Binding>,
     retry: Option<Claim>,
+    developer: Option<Journey>,
 }
 
 impl PendingGraph {
@@ -82,10 +84,12 @@ impl PendingGraph {
     }
 
     pub(super) fn background_capable(&self) -> bool {
-        self.graph
-            .nodes
-            .iter()
-            .all(|node| matches!(node.job, Job::Harness { .. } | Job::Test { .. }))
+        self.developer.is_none()
+            && self
+                .graph
+                .nodes
+                .iter()
+                .all(|node| matches!(node.job, Job::Harness { .. } | Job::Test { .. }))
     }
 
     pub(super) fn job_stops(&self, root: &Cancellation) -> JobStops {
@@ -246,6 +250,27 @@ impl Service {
         correction: Option<Binding>,
         retry: Option<Claim>,
     ) -> Result<Task, String> {
+        self.plan_graph_review_inner(graph, pinned, correction, retry, None, None)
+    }
+
+    pub(super) fn plan_graph_review_with_journey(
+        &self,
+        graph: Graph,
+        journey: Journey,
+        voice_route: Option<&Cancellation>,
+    ) -> Result<Task, String> {
+        self.plan_graph_review_inner(graph, None, None, None, Some(journey), voice_route)
+    }
+
+    fn plan_graph_review_inner(
+        &self,
+        graph: Graph,
+        pinned: Option<&Project>,
+        correction: Option<Binding>,
+        retry: Option<Claim>,
+        developer: Option<Journey>,
+        voice_route: Option<&Cancellation>,
+    ) -> Result<Task, String> {
         let phase = self.lock().phase;
         if phase.is_busy() {
             return Err(busy(phase));
@@ -263,6 +288,9 @@ impl Service {
         let manager = Arc::new(Manager::new(base.clone(), home.clone()));
         let registry = Arc::new(Registry::new(support.to_path_buf(), home.clone()));
         let task_registry = ProjectTaskRegistry::new(support.to_path_buf(), home.clone());
+        if let Some(journey) = &developer {
+            journey.recheck(&task_registry)?;
+        }
         let journal = Arc::new(Journal::new(support.join("workflow-journal")));
         let desktop =
             desktop_exec::prepare(&graph, self.machine().as_ref(), &self.workflow_config())?;
@@ -324,6 +352,12 @@ impl Service {
             };
             if !projects.contains_key(project_id) {
                 let project = registry.validated_resolve(project_id)?;
+                if developer
+                    .as_ref()
+                    .is_some_and(|journey| journey.project != project)
+                {
+                    return Err("The registered developer project changed before review".into());
+                }
                 if pinned.is_some_and(|expected| {
                     expected.id != project.id
                         || expected.root != project.root
@@ -403,6 +437,9 @@ impl Service {
         }
 
         let mut state = self.lock();
+        if let Some(route) = voice_route {
+            route.check()?;
+        }
         if pinned.is_some_and(|expected| state.workspace.as_ref() != Some(&expected.root)) {
             return Err("The selected project changed before review".into());
         }
@@ -423,8 +460,12 @@ impl Service {
             format!(" · explicitly authorize attempt {} for recorded run {}/{}; prior attempt never reached dispatch",
                 claim.attempt + 1, claim.run_id, claim.node_id)
         });
+        let developer_note = developer.as_ref().map_or_else(String::new, |journey| {
+            format!(" · If independent tests pass, prepare a separate PR review for {} into {} as {}. This approval does not authorize any GitHub write.",
+                journey.target.repository, journey.target.base, journey.target.account)
+        });
         let preview = format!(
-            "Run reviewed workflow {} with coding checkouts in {} (queued jobs may start for 30 minutes after approval; desktop steps reacquire input and recheck exact targets){source_note}{correction_note}{retry_note}",
+            "Run reviewed workflow {} with coding checkouts in {} (queued jobs may start for 30 minutes after approval; desktop steps reacquire input and recheck exact targets){source_note}{correction_note}{retry_note}{developer_note}",
             graph.name,
             base.display()
         );
@@ -443,6 +484,7 @@ impl Service {
             project_tasks,
             correction,
             retry,
+            developer,
         });
         state.phase = Phase::AwaitingApproval;
         state.review = Review::Required;
@@ -553,6 +595,77 @@ impl Service {
                 } else {
                     Phase::Failed
                 };
+                if phase == Phase::Completed
+                    && let Some(journey) = &workflow.developer
+                {
+                    let prepared = (|| {
+                        if !report
+                            .nodes
+                            .iter()
+                            .any(|node| node.id == "test" && node.outcome == Outcome::Tested)
+                        {
+                            return Err(
+                                "The developer test node did not prove a passing exact artifact"
+                                    .into(),
+                            );
+                        }
+                        let (task_id, run) = {
+                            let state = self.lock();
+                            let task_id = state
+                                .task
+                                .as_ref()
+                                .ok_or("The developer task disappeared")?
+                                .id;
+                            let run = state
+                                .graph_jobs()
+                                .into_iter()
+                                .find(|node| node.node.as_ref() == "test")
+                                .ok_or("The developer test run disappeared")?
+                                .run;
+                            (task_id, run)
+                        };
+                        stop.check()?;
+                        journey.recheck(&ProjectTaskRegistry::new(
+                            workflow.support.clone(),
+                            workflow.home.clone(),
+                        ))?;
+                        let claim = workflow.journal.exact_claim(run, "test")?;
+                        let artifact = claim
+                            .artifact
+                            .as_ref()
+                            .filter(|_| claim.state == State::Verified)
+                            .ok_or("No verified committed test artifact was recorded")?;
+                        let commit = artifact.commit();
+                        let evidence = claim
+                            .test_evidence
+                            .as_ref()
+                            .filter(|evidence| {
+                                evidence.passed == Some(true)
+                                    && evidence.commit == commit
+                                    && evidence.suite == journey.config.suite
+                            })
+                            .ok_or("The configured suite did not pass at the recorded commit")?;
+                        self.prepare_developer_publication(
+                            journey, task_id, run, commit, evidence, stop, &summary,
+                        )
+                    })();
+                    match prepared {
+                        Ok(()) => return,
+                        Err(error) => {
+                            self.finish(
+                                if stop.requested() {
+                                    Phase::Cancelled
+                                } else {
+                                    Phase::Failed
+                                },
+                                Some(error),
+                                Some(format!("{summary}. No PR was published.")),
+                                None,
+                            );
+                            return;
+                        }
+                    }
+                }
                 self.finish(phase, None, Some(summary), None);
             }
             Err(error) if stop.requested() => {
@@ -568,6 +681,15 @@ impl Service {
         stop: &Cancellation,
     ) -> Result<scheduler::Report, String> {
         stop.check()?;
+        if let Some(journey) = &workflow.developer {
+            journey.recheck(&ProjectTaskRegistry::new(
+                workflow.support.clone(),
+                workflow.home.clone(),
+            ))?;
+            workflow
+                .manager
+                .github_remote_name(&journey.project, &journey.target.repository)?;
+        }
         let stops = self
             .lock()
             .active_graph_stops

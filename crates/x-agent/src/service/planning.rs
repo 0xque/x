@@ -140,7 +140,8 @@ impl Service {
 
     /// True when this request would go to the model (the rules do not know it).
     pub fn needs_model(&self, text: &str) -> bool {
-        if mixed_proposal::recognizes(text)
+        if developer_journey::parse(text).is_some()
+            || mixed_proposal::recognizes(text)
             || project_commands::parse(text).is_some()
             || session_targets::spoken_target(text).is_some()
             || session_targets::spoken_work(text).is_some()
@@ -252,6 +253,11 @@ impl Service {
             && let Some(result) = self.answer_current_window_reference(text)
         {
             return result;
+        }
+        if mode == Mode::Actions
+            && let Some(query) = developer_journey::parse(text)
+        {
+            return self.plan_developer_journey(&query?, voice_route);
         }
         if mode == Mode::Actions
             && let Some(command) = project_commands::parse(text)

@@ -250,6 +250,22 @@ pub enum ProjectCommand {
         project: String,
         id: String,
     },
+    TestSuiteShow {
+        project: String,
+    },
+    TestSuiteSet {
+        project: String,
+        suite: String,
+        #[serde(default)]
+        repository: Option<String>,
+        #[serde(default)]
+        account: Option<String>,
+        #[serde(default)]
+        base: Option<String>,
+    },
+    TestSuiteClear {
+        project: String,
+    },
     Forget {
         id: String,
     },

@@ -657,6 +657,29 @@ pub(super) fn run(command: AgentCommand) -> u8 {
                     },
                     output,
                 ),
+                ProjectCli::TestSuiteShow { project, output } => {
+                    (ProjectCommand::TestSuiteShow { project }, output)
+                }
+                ProjectCli::TestSuiteSet {
+                    project,
+                    suite,
+                    repository,
+                    account,
+                    base,
+                    output,
+                } => (
+                    ProjectCommand::TestSuiteSet {
+                        project,
+                        suite,
+                        repository,
+                        account,
+                        base,
+                    },
+                    output,
+                ),
+                ProjectCli::TestSuiteClear { project, output } => {
+                    (ProjectCommand::TestSuiteClear { project }, output)
+                }
                 ProjectCli::TaskRemove {
                     project,
                     id,
