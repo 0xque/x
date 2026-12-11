@@ -633,3 +633,102 @@ fn recent_file_dependency_opens_only_the_exact_unchanged_producer_output() {
         }
     }
 }
+
+#[test]
+fn stale_project_task_output_cannot_open_a_loopback_endpoint() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = Uuid::new_v4();
+    let graph = Graph {
+        version: crate::workflows::dag::PROOF_VERSION,
+        id: "stale-loopback".into(),
+        name: "Stale loopback".into(),
+        triggers: vec![],
+        roadmap: None,
+        nodes: vec![
+            Node {
+                id: "serve".into(),
+                after: vec![],
+                requires: vec![],
+                requires_verified: vec![],
+                required_change: None,
+                required_commit: false,
+                inputs: vec![],
+                job: Job::ProjectTask {
+                    project_id: project.to_string(),
+                    task_id: "dev".into(),
+                },
+                on_failure: OnFailure::Stop,
+            },
+            Node {
+                id: "open-local".into(),
+                after: vec![],
+                requires: vec![],
+                requires_verified: vec!["serve".into()],
+                required_change: None,
+                required_commit: false,
+                inputs: vec![],
+                job: Job::Desktop {
+                    action: StepAction::OpenProjectTaskEndpoint {
+                        ready_by: "serve".into(),
+                    },
+                },
+                on_failure: OnFailure::Stop,
+            },
+        ],
+    };
+    let host = Arc::new(Fake::new());
+    let cfg = Config {
+        home: directory.path().into(),
+        poll: Duration::from_millis(1),
+    };
+    let plans = prepare(&graph, host.as_ref(), &cfg).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert!(matches!(
+        plans[0].target,
+        Target::LoopbackFromNode { ref node } if node == "serve"
+    ));
+
+    let run = Uuid::new_v4();
+    let grants = Arc::new(Grants::default());
+    let receipt = grants
+        .issue(
+            Permission::QueueDesktop,
+            plans[0].scope(run, None).unwrap(),
+            Duration::from_secs(120),
+            1,
+            true,
+        )
+        .unwrap();
+    let outputs = Arc::new(Mutex::new(HashMap::new()));
+    outputs.lock().unwrap().insert(
+        "serve".into(),
+        crate::project_processes::Started {
+            project_id: project,
+            task_id: "dev".into(),
+            readiness: "http://127.0.0.1:34567/".into(),
+            pid: 424242,
+            instance: Uuid::new_v4(),
+        },
+    );
+    let manager = Arc::new(crate::project_processes::Manager::default());
+    let executor = DesktopExecutor::new(
+        run,
+        vec![(plans[0].clone(), receipt)],
+        host.clone(),
+        cfg,
+        Arc::new(|_| Ok(Box::new(()))),
+        grants,
+        Arc::new(Journal::new(directory.path().join("journal"))),
+    )
+    .unwrap()
+    .with_project_task_outputs(outputs, manager);
+
+    assert_eq!(
+        executor.execute(graph.nodes[1].clone(), Cancellation::default()),
+        Outcome::Failed
+    );
+    assert!(
+        host.log().is_empty(),
+        "a stale or foreign loopback producer must never reach the browser opener"
+    );
+}

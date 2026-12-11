@@ -201,7 +201,9 @@ impl StepEd {
                 ed.kind = Kind::RunAction;
                 ed.text.text = phrase.clone();
             }
-            StepAction::FindRecentFile { .. } | StepAction::OpenFoundFile { .. } => {
+            StepAction::FindRecentFile { .. }
+            | StepAction::OpenFoundFile { .. }
+            | StepAction::OpenProjectTaskEndpoint { .. } => {
                 ed.kind = Kind::InternalReadOnly;
                 ed.text.text = step.action.describe();
                 ed.internal = Some(step.action.clone());

@@ -340,6 +340,53 @@ planner do not receive an API for authoring argv or readiness values. Supervised
 process ownership, Stop, and readiness verification are deliberately a
 subsequent implementation slice.
 
+### Supervised configured project task execution
+
+A configured project task can now be started by an explicit local phrase such as
+"start project Demo task dev" or "start development server for project Demo".
+The service resolves the registered project and owner-configured task before
+review, then represents the start as a typed ProjectTask DAG job. Autonomous
+mode does not bypass this graph review.
+
+The reviewed scope includes the stable project identity/root, exact task
+metadata, argv boundaries, configured loopback readiness and a metadata identity
+for the resolved executable. Immediately before dispatch X re-resolves the
+project, task and executable and refuses any change.
+
+On Linux, X starts the task directly with Command argv in the exact project
+root, without a shell, using the existing harness process-group guard. The
+guard retains the unreaped leader until native process-group closure has been
+confirmed. stdin/stdout/stderr are detached to null; no output is promoted to
+evidence. The readiness address must be free before launch. Within the bounded
+20-second readiness wait, X matches the accepted TCP connection's reverse
+tuple and socket inode in the Linux kernel tables to a file descriptor held by
+the owned process group. Only then does it send a bounded HTTP request; a
+valid HTTP 200-399 status marks the node Verified. The probe never follows
+redirects. An unrelated local listener, missing ownership proof, early exit,
+timeout or cancellation fails closed and cleans up the owned group.
+
+A ready server remains owned by the service after its DAG node completes.
+"stop project Demo task dev" resolves the same registered project/task key
+and can stop only that X-owned process group. X uses the shared unreaped-leader
+guard for Stop, failures and service teardown. Configured task starts share the
+scheduler's project resource with coding/test writers. The process group is not
+a security sandbox and cannot contain deliberately escaped sessions or delegates.
+
+Verified task-process start and loopback handoff are Linux-only until other
+platforms have an equivalent native TCP peer-ownership backend. Task metadata
+can still be configured on supported platforms; no HTTP-only fallback is used.
+
+"start development server for project Demo and open it" adds a dependent
+desktop node. The producer publishes a typed Started proof containing the
+registered project/task identity, readiness URL, PID and unique ownership
+generation. Under the desktop input lease and the live process record, the
+consumer rechecks the exact generation, group socket ownership and HTTP
+readiness before the browser dispatch. Only the internal browser.open_loopback
+action may use this explicit HTTP loopback URL; remote planner JSON cannot
+construct it and public browser.open_url remains public-HTTPS-only. The
+browser step is launched/unverified: the subsequent browser connection and page
+rendering are not claimed.
+
 ### Owner-approved isolated project tests
 
 `x agent workflow test-project <registered-project-id> <suite>` plans a bounded,

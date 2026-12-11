@@ -9,6 +9,7 @@ pub mod harness_exec;
 pub mod integration;
 pub mod model;
 pub mod paths;
+pub(crate) mod project_task_exec;
 pub mod recovery;
 pub mod roadmap;
 pub mod scheduler;

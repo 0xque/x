@@ -5,7 +5,9 @@ use super::*;
 use crate::grants::Permission;
 use crate::workflows::dag::Node;
 use crate::workflows::desktop_exec::{AcquireInput, DesktopExecutor};
+use crate::workflows::project_task_exec::ProjectTaskExecutor;
 use crate::workflows::scheduler::Executor;
+use std::sync::Mutex;
 
 pub(super) struct GraphExecutor {
     coding: ApprovedHarnessExecutor,
@@ -14,12 +16,14 @@ pub(super) struct GraphExecutor {
     registry: Arc<Registry>,
     projects: HashMap<String, Project>,
     pub(super) desktop: DesktopExecutor,
+    project_tasks: ProjectTaskExecutor,
 }
 
 impl Executor for GraphExecutor {
     fn authorized(&self, node: &Node) -> bool {
         match node.job {
             Job::Desktop { .. } => self.desktop.authorized(node),
+            Job::ProjectTask { .. } => self.project_tasks.authorized(node),
             _ => self.coding.authorized(node),
         }
     }
@@ -66,12 +70,14 @@ impl Executor for GraphExecutor {
     fn outcome_reason(&self, node: &Node) -> Option<String> {
         match node.job {
             Job::Desktop { .. } => self.desktop.outcome_reason(node),
+            Job::ProjectTask { .. } => self.project_tasks.outcome_reason(node),
             _ => self.coding.outcome_reason(node),
         }
     }
     fn execute(&self, node: Node, stop: Cancellation) -> Outcome {
         match node.job {
             Job::Desktop { .. } => self.desktop.execute(node, stop),
+            Job::ProjectTask { .. } => self.project_tasks.execute(node, stop),
             _ => self.coding.execute(node, stop),
         }
     }
@@ -146,6 +152,18 @@ impl Service {
                 issued.push(receipt);
                 desktop.push((prepared.clone(), receipt));
             }
+            let mut project_task_plans = Vec::new();
+            for prepared in &workflow.project_tasks {
+                let receipt = grants.issue(
+                    Permission::QueueProjectTask,
+                    prepared.scope(run)?,
+                    Duration::from_secs(30 * 60),
+                    1,
+                    true,
+                )?;
+                issued.push(receipt);
+                project_task_plans.push((prepared.clone(), receipt));
+            }
             drop(state);
             stop.check()?;
             let service = self.clone();
@@ -181,6 +199,11 @@ impl Service {
                     Duration::from_secs(15),
                 )?))
             });
+            let project_task_outputs = Arc::new(Mutex::new(HashMap::<
+                String,
+                crate::project_processes::Started,
+            >::new()));
+            let project_processes = self.project_processes();
             let desktop = DesktopExecutor::new(
                 run,
                 desktop,
@@ -192,12 +215,31 @@ impl Service {
                 acquire,
                 Arc::clone(&grants),
                 Arc::clone(&workflow.journal),
-            )?;
+            )?
+            .with_project_task_outputs(
+                Arc::clone(&project_task_outputs),
+                Arc::clone(&project_processes),
+            );
+            let project_tasks = ProjectTaskExecutor::new(
+                run,
+                project_task_plans,
+                workflow.support.clone(),
+                workflow.home.clone(),
+                project_processes,
+                Arc::clone(&grants),
+            )?
+            .with_outputs(project_task_outputs);
             let projects = workflow
                 .jobs
                 .iter()
                 .flatten()
                 .map(|job| (job.project.id.to_string(), job.project.clone()))
+                .chain(
+                    project_tasks
+                        .planned_projects()
+                        .into_iter()
+                        .map(|project| (project.id.to_string(), project)),
+                )
                 .collect();
             Ok(GraphExecutor {
                 coding,
@@ -206,6 +248,7 @@ impl Service {
                 registry: Arc::clone(&workflow.registry),
                 projects,
                 desktop,
+                project_tasks,
             })
         })();
         if result.is_err() {

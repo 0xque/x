@@ -37,6 +37,11 @@ pub enum Job {
         project_id: String,
         goal: String,
     },
+    /// Execute one owner-configured argv-only task in the exact registered project.
+    ProjectTask {
+        project_id: String,
+        task_id: String,
+    },
 }
 
 /// A local producer identity, never a model-supplied commit or filesystem path.
@@ -57,7 +62,9 @@ pub enum InputProof {
 impl Job {
     pub fn project_id(&self) -> Option<&str> {
         match self {
-            Self::Harness { project_id, .. } | Self::Test { project_id, .. } => Some(project_id),
+            Self::Harness { project_id, .. }
+            | Self::Test { project_id, .. }
+            | Self::ProjectTask { project_id, .. } => Some(project_id),
             Self::Desktop { .. } => None,
         }
     }
@@ -242,6 +249,22 @@ impl Graph {
             {
                 return Err("Harness tasks require a registered project ID and short goal".into());
             }
+            if let Job::ProjectTask {
+                project_id,
+                task_id,
+            } = &node.job
+                && (uuid::Uuid::parse_str(project_id).map_or(true, |id| id.is_nil())
+                    || crate::project_tasks::normalize_id(task_id).as_deref()
+                        != Ok(task_id.as_str())
+                    || !node.inputs.is_empty()
+                    || node.required_change.is_some()
+                    || node.required_commit)
+            {
+                return Err(
+                    "Project task jobs require a registered project, safe configured task ID and no artifact authority"
+                        .into(),
+                );
+            }
         }
         for node in &self.nodes {
             if let Job::Desktop {
@@ -280,6 +303,21 @@ impl Graph {
                 {
                     return Err(
                         "Opening a discovered file requires an explicit verified recent-file predecessor"
+                            .into(),
+                    );
+                }
+            }
+            if let Job::Desktop {
+                action: StepAction::OpenProjectTaskEndpoint { ready_by },
+            } = &node.job
+            {
+                let source = self.nodes.iter().find(|source| &source.id == ready_by);
+                if !source.is_some_and(|source| matches!(source.job, Job::ProjectTask { .. }))
+                    || !self.depends_on(&node.id, ready_by)
+                    || !node.requires_verified.iter().any(|id| id == ready_by)
+                {
+                    return Err(
+                        "Opening a project endpoint requires an explicit verified ProjectTask predecessor"
                             .into(),
                     );
                 }

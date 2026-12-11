@@ -226,11 +226,10 @@ impl ApprovedHarnessExecutor {
                 return Err("A graph has duplicate job assignments".into());
             }
         }
-        if graph
-            .nodes
-            .iter()
-            .any(|node| !matches!(node.job, Job::Desktop { .. }) && !slots.contains_key(&node.id))
-        {
+        if graph.nodes.iter().any(|node| {
+            !matches!(node.job, Job::Desktop { .. } | Job::ProjectTask { .. })
+                && !slots.contains_key(&node.id)
+        }) {
             return Err("Each workflow job requires its own explicit assignment".into());
         }
         Ok(Self {
@@ -527,7 +526,9 @@ impl ApprovedHarnessExecutor {
                     Err(_) => return self.finish_failed(claim, stop, Outcome::Unverified),
                 }
             }
-            Job::Desktop { .. } => return self.finish_failed(claim, stop, Outcome::Failed),
+            Job::Desktop { .. } | Job::ProjectTask { .. } => {
+                return self.finish_failed(claim, stop, Outcome::Failed);
+            }
         };
         let activation = if permission == Permission::StartHarness && scope == assignment.scope {
             assignment
@@ -561,7 +562,7 @@ impl ApprovedHarnessExecutor {
                 }
                 self.run_harness(assignment, tree, claim, stop)
             }
-            Job::Desktop { .. } => Outcome::Failed,
+            Job::Desktop { .. } | Job::ProjectTask { .. } => Outcome::Failed,
         }
     }
 

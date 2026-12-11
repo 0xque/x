@@ -4321,3 +4321,159 @@ fn spoken_recent_pdf_request_runs_as_reviewed_file_dependency_without_reading_co
         "file contents must never enter the service event stream"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and_stops_owned_process()
+ {
+    use crate::project_tasks::Registry as ProjectTaskRegistry;
+    use crate::projects::Registry as ProjectRegistry;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = temp.path().join("support");
+    let root = home.join("demo");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let projects = ProjectRegistry::new(support.clone(), home.clone());
+    let project = projects.register("Demo", root.to_str().unwrap()).unwrap().0;
+    let port = crate::project_processes::test_readiness_port();
+    ProjectTaskRegistry::new(support.clone(), home.clone())
+        .set(
+            &project.id.to_string(),
+            "dev",
+            "Development server",
+            crate::project_processes::test_server_argv(port),
+            Some(&format!("http://127.0.0.1:{port}/")),
+        )
+        .unwrap();
+
+    let (service, _, foreground) = rig();
+    service.configure_session_storage(support.clone(), home.clone());
+    service.set_workflow_dirs(support.join("workflows"), home);
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+
+    let task = service
+        .plan(
+            "Friday, start development server for project Demo",
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(
+        task.phase,
+        Phase::AwaitingApproval,
+        "configured processes remain reviewed in autonomous mode"
+    );
+    assert_eq!(task.steps.len(), 1);
+    assert!(task.steps[0].title.contains("Development server"));
+    assert!(task.steps[0].title.contains("python3"));
+    assert!(foreground.launched.lock().unwrap().is_empty());
+
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed);
+    assert_eq!(done.task.unwrap().steps[0].status, "done");
+    assert!(
+        service
+            .project_processes
+            .running(project.id, "dev")
+            .is_some(),
+        "ready process remains owned after its graph node finishes"
+    );
+
+    let stopped = service
+        .plan("Friday, stop project Demo task dev", Mode::Actions)
+        .unwrap();
+    assert_eq!(stopped.phase, Phase::Completed);
+    assert!(
+        service
+            .project_processes
+            .running(project.id, "dev")
+            .is_none()
+    );
+    assert!(foreground.launched.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() {
+    use crate::project_tasks::Registry as ProjectTaskRegistry;
+    use crate::projects::Registry as ProjectRegistry;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let support = temp.path().join("support");
+    let root = home.join("demo");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let projects = ProjectRegistry::new(support.clone(), home.clone());
+    let project = projects.register("Demo", root.to_str().unwrap()).unwrap().0;
+    let port = crate::project_processes::test_readiness_port();
+    let readiness = format!("http://127.0.0.1:{port}/");
+    ProjectTaskRegistry::new(support.clone(), home.clone())
+        .set(
+            &project.id.to_string(),
+            "dev",
+            "Development server",
+            crate::project_processes::test_server_argv(port),
+            Some(&readiness),
+        )
+        .unwrap();
+
+    let (service, _, foreground) = rig();
+    let machine = Arc::new(crate::workflows::tests::Fake::new());
+    service.set_machine(machine.clone());
+    service.configure_session_storage(support.clone(), home.clone());
+    service.set_workflow_dirs(support.join("workflows"), home);
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+
+    let task = service
+        .plan(
+            "Friday, start development server for project Demo and open it",
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    assert_eq!(task.steps.len(), 2);
+    assert!(task.steps[0].title.contains("Development server"));
+    assert!(
+        task.steps[1]
+            .title
+            .contains("live X-owned loopback endpoint proved by predecessor project-task")
+    );
+    assert!(foreground.launched.lock().unwrap().is_empty());
+
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(
+        done.phase,
+        Phase::Completed,
+        "task={:?} events={:?}",
+        done.task,
+        done.events
+    );
+    let steps = done.task.unwrap().steps;
+    assert_eq!(steps[0].status, "done");
+    assert_eq!(steps[1].status, "launched");
+    assert_eq!(
+        machine.log(),
+        [format!(
+            "Open verified local development endpoint {readiness}"
+        )]
+    );
+    assert!(
+        service
+            .project_processes
+            .running(project.id, "dev")
+            .is_some(),
+        "browser handoff is allowed only while the same process remains X-owned"
+    );
+
+    service
+        .plan("Friday, stop project Demo task dev", Mode::Actions)
+        .unwrap();
+    assert!(
+        service
+            .project_processes
+            .running(project.id, "dev")
+            .is_none()
+    );
+}

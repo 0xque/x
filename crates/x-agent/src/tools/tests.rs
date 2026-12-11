@@ -674,3 +674,35 @@ fn recent_pdf_voice_rules_are_exact_local_only_and_remote_plans_cannot_construct
         );
     }
 }
+
+#[test]
+fn loopback_browser_open_is_internal_exact_and_not_model_constructible() {
+    assert!(safe_loopback_url("http://127.0.0.1:3000/").is_ok());
+    assert!(safe_loopback_url("http://[::1]:4096/health?ready=1").is_ok());
+
+    for rejected in [
+        "http://127.0.0.1/",
+        "https://127.0.0.1:3000/",
+        "http://localhost:3000/",
+        "http://192.168.1.10:3000/",
+        "http://10.0.0.1:3000/",
+        "http://user@127.0.0.1:3000/",
+        "http://127.0.0.1:3000/#fragment",
+        "http://127.0.0.1:3000/\nnext",
+    ] {
+        assert!(safe_loopback_url(rejected).is_err(), "{rejected}");
+    }
+
+    let internal = Action::OpenLoopback {
+        target: "http://127.0.0.1:3000/".into(),
+    }
+    .validate()
+    .unwrap();
+    assert_eq!(internal.capability().id, "browser.open_loopback");
+
+    assert!(
+        parse_reply(r#"{"steps":[{"kind":"openloopback","target":"http://127.0.0.1:3000/"}]}"#,)
+            .is_err(),
+        "remote planner JSON must not gain loopback browser authority"
+    );
+}
