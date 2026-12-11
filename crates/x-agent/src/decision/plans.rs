@@ -156,6 +156,8 @@ fn matches_imperative(command: &str, action: &Action) -> bool {
     let lower = command.to_ascii_lowercase();
     let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| lower.starts_with(prefix));
     for (prefixes, expected) in [
+        (&["fullscreen ", "enter fullscreen "][..], Op::Fullscreen),
+        (&["exit fullscreen "][..], Op::ExitFullscreen),
         (
             &[
                 "get rid of ",
@@ -168,11 +170,14 @@ fn matches_imperative(command: &str, action: &Action) -> bool {
             Op::Close,
         ),
         (&["hide ", "tuck ", "minimize "][..], Op::Minimize),
-        (&["maximize ", "maximise ", "fullscreen "][..], Op::Maximize),
+        (&["maximize ", "maximise "][..], Op::Maximize),
         (&["unmaximize ", "unmaximise "][..], Op::Unmaximize),
         (&["put ", "move "][..], Op::Move),
     ] {
-        if starts(prefixes) {
+        if starts(prefixes)
+            || matches!(expected, Op::Fullscreen | Op::ExitFullscreen)
+                && prefixes.iter().any(|prefix| lower == prefix.trim_end())
+        {
             return matches!(action, Action::Window { op, .. } if op == &expected);
         }
     }
@@ -240,6 +245,8 @@ fn supported_clause(text: &str) -> bool {
             "unmaximise ",
             "maximise ",
             "fullscreen ",
+            "enter fullscreen ",
+            "exit fullscreen ",
             "put ",
             "move ",
             "list ",
@@ -464,6 +471,18 @@ pub(super) fn window_offers(text: &str, entries: &[crate::wm::apps::Entry]) -> V
         }
     }
 
+    if let Some(op) = match said {
+        "fullscreen" | "enter fullscreen" => Some(Op::Fullscreen),
+        "exit fullscreen" => Some(Op::ExitFullscreen),
+        _ => None,
+    } {
+        return vec![Action::Window {
+            op,
+            target: Target::default(),
+            ws: None,
+        }];
+    }
+
     // Require an imperative at the *beginning* of the utterance. Merely
     // mentioning a destructive verb in prose must never offer a close.
     let patterns: &[(&str, Op)] = &[
@@ -471,6 +490,7 @@ pub(super) fn window_offers(text: &str, entries: &[crate::wm::apps::Entry]) -> V
         ("shut down ", Op::Close),
         ("close ", Op::Close),
         ("quit ", Op::Close),
+        ("exit fullscreen ", Op::ExitFullscreen),
         ("exit ", Op::Close),
         ("shut ", Op::Close),
         ("hide ", Op::Minimize),
@@ -480,7 +500,8 @@ pub(super) fn window_offers(text: &str, entries: &[crate::wm::apps::Entry]) -> V
         ("maximize ", Op::Maximize),
         ("unmaximize ", Op::Unmaximize),
         ("unmaximise ", Op::Unmaximize),
-        ("fullscreen ", Op::Maximize),
+        ("fullscreen ", Op::Fullscreen),
+        ("enter fullscreen ", Op::Fullscreen),
         ("bring ", Op::Focus),
         ("show ", Op::Focus),
         ("focus ", Op::Focus),

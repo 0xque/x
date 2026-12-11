@@ -95,17 +95,31 @@ fn parse_windows(text: &str) -> Vec<WinInfo> {
                 place: Place::N(workspace),
                 minimized: false,
                 maximized: false,
+                fullscreen: None,
                 recent: u32::MAX,
             })
         })
         .collect()
 }
 
-fn property_state(output: &str) -> (bool, bool) {
+fn atom_list<'a>(output: &'a str, property: &str) -> Option<impl Iterator<Item = &'a str>> {
+    let (name, atoms) = output.split_once('=')?;
+    (name.trim() == property).then(|| atoms.split(',').map(str::trim))
+}
+
+fn property_state(output: &str) -> (bool, bool, Option<bool>) {
     let maximized = output.contains("_NET_WM_STATE_MAXIMIZED_VERT")
         && output.contains("_NET_WM_STATE_MAXIMIZED_HORZ");
     let minimized = output.contains("_NET_WM_STATE_HIDDEN");
-    (minimized, maximized)
+    let fullscreen = if output.trim() == "_NET_WM_STATE:  not found."
+        || output.trim() == "_NET_WM_STATE: not found."
+    {
+        Some(false)
+    } else {
+        atom_list(output, "_NET_WM_STATE(ATOM)")
+            .map(|mut atoms| atoms.any(|atom| atom == "_NET_WM_STATE_FULLSCREEN"))
+    };
+    (minimized, maximized, fullscreen)
 }
 
 fn parse_active(text: &str) -> Option<String> {
@@ -126,7 +140,7 @@ impl X11 {
         output("wmctrl", args).map(|_| ())
     }
 
-    fn state(id: &str) -> Result<(bool, bool), WmError> {
+    fn state(id: &str) -> Result<(bool, bool, Option<bool>), WmError> {
         let reply = output("xprop", &["-id", id, "_NET_WM_STATE"])?;
         Ok(property_state(&reply))
     }
@@ -146,6 +160,12 @@ impl Backend for X11 {
             Cap::Maximize,
             Cap::Close,
         ];
+        if output("xprop", &["-root", "_NET_SUPPORTED"]).is_ok_and(|reply| {
+            atom_list(&reply, "_NET_SUPPORTED(ATOM)")
+                .is_some_and(|mut atoms| atoms.any(|atom| atom == "_NET_WM_STATE_FULLSCREEN"))
+        }) {
+            caps.push(Cap::Fullscreen);
+        }
         if crate::tools::which("xdotool").is_some() {
             caps.push(Cap::Minimize);
         }
@@ -158,9 +178,10 @@ impl Backend for X11 {
         // A window can vanish between commands. Exclude it instead of
         // treating an uncertain state as verified.
         windows.retain_mut(|win| match Self::state(&win.id) {
-            Ok((minimized, maximized)) => {
+            Ok((minimized, maximized, fullscreen)) => {
                 win.minimized = minimized;
                 win.maximized = maximized;
+                win.fullscreen = fullscreen;
                 true
             }
             Err(_) => false,
@@ -207,6 +228,32 @@ impl Backend for X11 {
                     "remove,maximized_vert,maximized_horz"
                 },
             ]),
+            Cmd::Fullscreen { win, workspace, on } => {
+                let id = window_id(&win.id)?;
+                let listing = output("wmctrl", &["-l", "-G", "-x", "-p"])?;
+                if !parse_windows(&listing).iter().any(|w| {
+                    w.id == id
+                        && w.pid == win.pid
+                        && w.class == win.class
+                        && w.workspace == *workspace
+                }) || !matches!(Self::state(&id)?, (false, _, Some(before)) if before != *on)
+                {
+                    return Err(WmError::NotFound(
+                        "The window or fullscreen state changed".into(),
+                    ));
+                }
+                Self::command(&[
+                    "-i",
+                    "-r",
+                    &id,
+                    "-b",
+                    if *on {
+                        "add,fullscreen"
+                    } else {
+                        "remove,fullscreen"
+                    },
+                ])
+            }
             Cmd::Minimize { win } => {
                 if crate::tools::which("xdotool").is_none() {
                     return Err(WmError::Unsupported(
@@ -320,7 +367,39 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        let maximized = own().unwrap();
+        assert!(maximized.maximized);
+        assert_eq!(maximized.fullscreen, Some(false));
+
+        backend.run(&Cmd::Focus(original.id.clone())).unwrap();
+        let mut controller = crate::wm::Controller::new(Box::new(X11));
+        let request = crate::wm::parse::parse("fullscreen this window").unwrap();
+        let target = controller.prepare_window(&request).unwrap();
+        assert_eq!(target.identity().unwrap().id, original.id);
+        assert!(
+            controller
+                .run_with_target(&request, Some(&target))
+                .unwrap()
+                .undoable
+        );
+        assert_eq!(own().unwrap().fullscreen, Some(true));
+        let exit = crate::wm::parse::parse("exit fullscreen").unwrap();
+        assert!(
+            controller
+                .run_with_target(&exit, Some(&target))
+                .unwrap()
+                .undoable
+        );
+        assert_eq!(own().unwrap().fullscreen, Some(false));
         assert!(own().unwrap().maximized);
+        let undo = crate::wm::parse::parse("undo").unwrap();
+        controller.run(&undo).unwrap();
+        assert_eq!(own().unwrap().fullscreen, Some(true));
+        controller.run(&undo).unwrap();
+        let restored = own().unwrap();
+        assert_eq!(restored.fullscreen, Some(false));
+        assert!(restored.maximized);
+        assert_eq!(restored.place, original.place);
         backend
             .run(&Cmd::Maximize {
                 win: original.id.clone(),
@@ -376,10 +455,19 @@ mod tests {
     fn detects_state_and_one_based_workspace() {
         let state =
             "_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_MAXIMIZED_VERT";
-        assert_eq!(property_state(state), (false, true));
+        assert_eq!(property_state(state), (false, true, Some(false)));
+        assert_eq!(
+            property_state("_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN"),
+            (false, false, Some(true))
+        );
+        assert_eq!(
+            property_state("_NET_WM_STATE:  not found."),
+            (false, false, Some(false))
+        );
+        assert_eq!(property_state("unexpected reply"), (false, false, None));
         assert_eq!(
             property_state("_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN"),
-            (true, false)
+            (true, false, Some(false))
         );
         assert_eq!(
             parse_workspace("0  - DG: 1000x600\n1  * DG: 1000x600"),

@@ -1,12 +1,13 @@
 use super::super::report::{SelectionFailure, report_for};
 use super::*;
 
-const OPERATIONS: [(Cap, &str); 7] = [
+const OPERATIONS: [(Cap, &str); 8] = [
     (Cap::List, "list windows"),
     (Cap::Focus, "focus terminal"),
     (Cap::SwitchWorkspace, "switch to workspace 3"),
     (Cap::MoveToWorkspace, "move this to workspace 3"),
     (Cap::Maximize, "maximize this"),
+    (Cap::Fullscreen, "fullscreen this"),
     (Cap::Minimize, "minimize this"),
     (Cap::Close, "close this"),
 ];
@@ -132,23 +133,28 @@ fn unsupported_focus_cannot_restore_a_minimized_window() {
 #[cfg(not(windows))]
 #[test]
 fn unix_backends_share_the_controller_contract() {
-    assert_profile(&hypr::Hypr, &[]);
-    assert_profile(&kde::Kde, &[]);
+    assert_profile(&hypr::Hypr, &[Cap::Fullscreen]);
+    assert_profile(&kde::Kde, &[Cap::Fullscreen]);
     for (bin, label) in [("swaymsg", "Sway"), ("i3-msg", "i3")] {
         assert_profile(&i3::I3 { bin, label }, &[Cap::Minimize]);
     }
-    let unsupported = if crate::tools::which("xdotool").is_some() {
-        &[][..]
-    } else {
-        &[Cap::Minimize][..]
-    };
-    assert_profile(&x11::X11, unsupported);
+    let mut unsupported = Vec::new();
+    if crate::tools::which("xdotool").is_none() {
+        unsupported.push(Cap::Minimize);
+    }
+    if !x11::X11.caps().contains(&Cap::Fullscreen) {
+        unsupported.push(Cap::Fullscreen);
+    }
+    assert_profile(&x11::X11, &unsupported);
 }
 
 #[cfg(windows)]
 #[test]
 fn windows_shares_the_controller_contract() {
-    assert_profile(&win11::Win11, &[Cap::SwitchWorkspace, Cap::MoveToWorkspace]);
+    assert_profile(
+        &win11::Win11,
+        &[Cap::SwitchWorkspace, Cap::MoveToWorkspace, Cap::Fullscreen],
+    );
 }
 
 pub(in crate::wm) fn assert_live_report(backend: &dyn Backend) {

@@ -204,6 +204,7 @@ fn desktop_node_passes_its_own_stop_through_the_final_native_adapter() {
         place: crate::wm::Place::N(1),
         minimized: false,
         maximized: false,
+        fullscreen: None,
         recent: 0,
     }));
     let cfg = Config {

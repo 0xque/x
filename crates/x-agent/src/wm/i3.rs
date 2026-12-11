@@ -1,6 +1,6 @@
 //! Sway and i3 share one IPC dialect: `swaymsg` / `i3-msg` print the same JSON tree and
 //! take the same command language. Window ids are numeric container ids and nothing else.
-//! Not yet exercised on a real Sway or i3 session.
+//! Headless Sway coverage exercises the shared IPC adapter.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -93,6 +93,11 @@ fn collect(node: &Value, ws: i64, out: &mut Vec<WinInfo>, focus: &mut Option<Str
             place: Place::N(ws),
             minimized: false,
             maximized: node["fullscreen_mode"].as_i64().unwrap_or(0) > 0,
+            fullscreen: match node["fullscreen_mode"].as_i64() {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            },
             recent: u32::MAX,
         });
     }
@@ -101,6 +106,32 @@ fn collect(node: &Value, ws: i64, out: &mut Vec<WinInfo>, focus: &mut Option<Str
             collect(child, ws, out, focus);
         }
     }
+}
+
+/// Enabling fullscreen can replace an existing fullscreen container. Inspect
+/// the whole tree, including split containers that are not listed as windows.
+fn fullscreen_conflict(node: &Value, workspace: i64, target_workspace: i64, target: i64) -> bool {
+    let workspace = if node["type"] == "workspace" {
+        node["num"].as_i64().unwrap_or(0)
+    } else {
+        workspace
+    };
+    if node["id"].as_i64() != Some(target)
+        && matches!(node["type"].as_str(), Some("con" | "floating_con"))
+    {
+        match node["fullscreen_mode"].as_i64() {
+            Some(2) => return true,
+            Some(1) if workspace == target_workspace => return true,
+            _ => (),
+        }
+    }
+    ["nodes", "floating_nodes"].into_iter().any(|key| {
+        node[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|child| fullscreen_conflict(child, workspace, target_workspace, target))
+    })
 }
 
 impl Backend for I3 {
@@ -115,6 +146,7 @@ impl Backend for I3 {
             Cap::SwitchWorkspace,
             Cap::MoveToWorkspace,
             Cap::Maximize,
+            Cap::Fullscreen,
             Cap::Close,
         ]
     }
@@ -158,6 +190,35 @@ impl Backend for I3 {
                 numeric(win)?,
                 if *on { "enable" } else { "disable" }
             )),
+            Cmd::Fullscreen { win, workspace, on } => {
+                let id = numeric(&win.id)?;
+                let tree = self.json("get_tree")?;
+                let mut windows = Vec::new();
+                collect(&tree, 0, &mut windows, &mut None);
+                if !windows.iter().any(|w| {
+                    w.id == win.id
+                        && w.pid == win.pid
+                        && w.class == win.class
+                        && w.workspace == *workspace
+                        && w.fullscreen == Some(!on)
+                }) {
+                    return Err(WmError::NotFound(
+                        "The window or fullscreen state changed".into(),
+                    ));
+                }
+                let con_id = id
+                    .parse()
+                    .map_err(|_| WmError::Backend("Invalid container id".into()))?;
+                if *on && fullscreen_conflict(&tree, 0, *workspace, con_id) {
+                    return Err(WmError::Unsupported(
+                        "Another container is fullscreen on that workspace or globally".into(),
+                    ));
+                }
+                self.command(&format!(
+                    "[con_id={id}] fullscreen {}",
+                    if *on { "enable" } else { "disable" }
+                ))
+            }
             Cmd::Close(id) => self.command(&format!("[con_id={}] kill", numeric(id)?)),
             Cmd::Minimize { .. } => {
                 Err(WmError::Backend(format!("{} has no minimize", self.label)))
@@ -169,6 +230,25 @@ impl Backend for I3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_guard_checks_split_containers_and_global_scope() {
+        let mut tree = serde_json::json!({
+            "type": "root", "nodes": [
+                {"type": "workspace", "num": 1, "nodes": [
+                    {"type": "con", "id": 42, "fullscreen_mode": 1}
+                ]},
+                {"type": "workspace", "num": 2, "floating_nodes": [
+                    {"type": "floating_con", "id": 43, "fullscreen_mode": 1,
+                     "nodes": [{"type": "con", "id": 44}]}
+                ]}
+            ]
+        });
+        assert!(!fullscreen_conflict(&tree, 0, 1, 42));
+        assert!(fullscreen_conflict(&tree, 0, 2, 44));
+        tree["nodes"][1]["floating_nodes"][0]["fullscreen_mode"] = Value::from(2);
+        assert!(fullscreen_conflict(&tree, 0, 1, 42));
+    }
 
     #[test]
     fn missing_pid_cannot_become_a_reversible_window_identity() {

@@ -127,6 +127,7 @@ fn window(id: &str, pid: u32, class: &str) -> WinInfo {
         place: Place::N(1),
         minimized: false,
         maximized: false,
+        fullscreen: None,
         recent: u32::MAX,
     }
 }

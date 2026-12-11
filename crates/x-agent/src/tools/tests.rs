@@ -13,6 +13,8 @@ fn autonomy_risk_is_exhaustive_and_closes_fail_closed() {
         Op::Workspace,
         Op::Maximize,
         Op::Unmaximize,
+        Op::Fullscreen,
+        Op::ExitFullscreen,
         Op::Minimize,
         Op::Undo,
     ] {

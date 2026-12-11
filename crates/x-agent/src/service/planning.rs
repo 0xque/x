@@ -502,6 +502,8 @@ impl Service {
                                     | Op::Move
                                     | Op::Maximize
                                     | Op::Unmaximize
+                                    | Op::Fullscreen
+                                    | Op::ExitFullscreen
                                     | Op::Minimize
                                     | Op::Close
                             );

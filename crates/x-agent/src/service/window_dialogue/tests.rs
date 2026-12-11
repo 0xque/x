@@ -94,6 +94,7 @@ impl Backend for Native {
             Cap::Close,
             Cap::MoveToWorkspace,
             Cap::Maximize,
+            Cap::Fullscreen,
             Cap::Minimize,
         ]
     }
@@ -130,6 +131,14 @@ impl Backend for Native {
                     .find(|window| &window.id == win)
                     .unwrap()
                     .maximized = *on
+            }
+            Cmd::Fullscreen { win, on, .. } => {
+                world
+                    .windows
+                    .iter_mut()
+                    .find(|window| window.id == win.id)
+                    .unwrap()
+                    .fullscreen = Some(*on)
             }
             Cmd::Minimize { win } => {
                 world
@@ -226,6 +235,7 @@ fn rig(op: Op) -> (Service, Arc<LauncherFixture>, Task, WindowQuestion) {
         place: Place::N(1),
         minimized: false,
         maximized: false,
+        fullscreen: Some(false),
         recent: u32::MAX,
     };
     let native = Native(Arc::new(Mutex::new(World {
@@ -272,6 +282,55 @@ fn wait(service: &Service) -> Snapshot {
         assert!(Instant::now() < deadline, "{:?}", snapshot.phase);
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn spoken_fullscreen_reviews_the_exact_window_before_native_dispatch() {
+    let (service, launcher, _, _) = rig(Op::Focus);
+    service.cancel();
+    assert!(
+        service
+            .preview_ambient_command("fullscreen Firefox")
+            .unwrap()
+            .is_none()
+    );
+
+    let reviewed = service
+        .plan_spoken("fullscreen Firefox", Mode::Actions)
+        .unwrap();
+    assert_eq!(reviewed.phase, Phase::WaitingForInput);
+    let question = service.snapshot(0).window_question.unwrap();
+    service
+        .answer_window(reviewed.id, &question.question_id, "second")
+        .unwrap();
+    service.approve_if_automatic(reviewed.id).unwrap();
+    assert!(launcher.native.0.lock().unwrap().commands.is_empty());
+
+    let approved = service.snapshot(0).window_question.unwrap();
+    launcher.native.0.lock().unwrap().windows.swap(0, 1);
+    service
+        .approve_window_answer(reviewed.id, &approved.question_id)
+        .unwrap();
+    assert_eq!(
+        wait(&service).action_outcome,
+        Some(super::super::ActionCompletion::Confirmed)
+    );
+    let state = launcher.native.0.lock().unwrap();
+    assert_eq!(
+        state.commands,
+        [Cmd::Fullscreen {
+            win: WindowRef {
+                id: "w2".into(),
+                pid: 20,
+                class: "firefox".into()
+            },
+            workspace: 1,
+            on: true
+        }]
+    );
+    assert_eq!(state.windows[0].id, "w2");
+    assert_eq!(state.windows[0].fullscreen, Some(true));
+    assert_eq!(state.windows[1].fullscreen, Some(false));
 }
 
 #[test]
