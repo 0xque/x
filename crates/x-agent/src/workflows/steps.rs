@@ -148,6 +148,13 @@ fn launch_new(
     StepResult::done("Window appeared", reversals).with_opened(win)
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct BoundInputs<'a> {
+    pub window: Option<&'a WinInfo>,
+    pub file: Option<&'a crate::recent_files::FileKey>,
+    pub loopback: Option<&'a str>,
+}
+
 pub(super) fn run_step(
     step: &Step,
     host: &dyn Host,
@@ -155,7 +162,7 @@ pub(super) fn run_step(
     opened: &HashMap<String, WinInfo>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
-    run_step_bound(step, host, cfg, opened, None, None, on_wait)
+    run_step_bound(step, host, cfg, opened, BoundInputs::default(), on_wait)
 }
 
 /// The graph adapter supplies an independently revalidated exact target.
@@ -165,11 +172,10 @@ pub(super) fn run_step_bound(
     host: &dyn Host,
     cfg: &Config,
     opened: &HashMap<String, WinInfo>,
-    target: Option<&WinInfo>,
-    file: Option<&crate::recent_files::FileKey>,
+    bound: BoundInputs<'_>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
-    let result = run_action(step, host, cfg, opened, target, file, on_wait);
+    let result = run_action(step, host, cfg, opened, bound, on_wait);
     on_wait(false);
     result
 }
@@ -179,10 +185,12 @@ fn run_action(
     host: &dyn Host,
     cfg: &Config,
     opened: &HashMap<String, WinInfo>,
-    target: Option<&WinInfo>,
-    file: Option<&crate::recent_files::FileKey>,
+    bound: BoundInputs<'_>,
     on_wait: &mut dyn FnMut(bool),
 ) -> StepResult {
+    let target = bound.window;
+    let file = bound.file;
+    let loopback = bound.loopback;
     match &step.action {
         StepAction::OpenApp { app, workspace } => {
             let existing =
@@ -259,6 +267,32 @@ fn run_action(
                     ),
                 },
                 Err(e) => StepResult::failed(e),
+            }
+        }
+        StepAction::OpenProjectTaskEndpoint { .. } => {
+            let Some(url) = loopback else {
+                return StepResult::failed(
+                    "The required project task did not prove a live loopback endpoint",
+                );
+            };
+            let action = Action::OpenLoopback {
+                target: url.to_owned(),
+            };
+            match host
+                .execute_action(&action)
+                .map(crate::tools::ExecutionOutcome::checked)
+            {
+                Ok(result) => match result.state {
+                    crate::tools::EffectState::Launched => StepResult::launched(
+                        "Sent the verified local endpoint to your browser; X does not claim page rendering",
+                    ),
+                    crate::tools::EffectState::Failed => StepResult::failed(result.message),
+                    _ => StepResult::unverified(
+                        "Local browser request completed without page-load verification",
+                        vec![],
+                    ),
+                },
+                Err(error) => StepResult::failed(error),
             }
         }
         StepAction::FocusWindow { app, pick } => {
@@ -574,6 +608,7 @@ pub fn preflight(wf: &Workflow, host: &dyn Host, cfg: &Config) -> Vec<String> {
                 );
             }
             StepAction::OpenFoundFile { .. } => {}
+            StepAction::OpenProjectTaskEndpoint { .. } => {}
             StepAction::RunAction { phrase } => match tools::plan_rules(phrase) {
                 None => need(Err("X does not understand that phrase".into())),
                 Some(actions) => {

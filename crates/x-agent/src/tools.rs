@@ -173,6 +173,25 @@ pub enum Action {
         extension: String,
         period: String,
     },
+    /// Open only a verified loopback HTTP endpoint produced by an X-owned
+    /// configured project task. Remote planners cannot construct this action.
+    #[serde(skip_deserializing)]
+    OpenLoopback {
+        target: String,
+    },
+    /// Start one exact owner-configured task in one registered project.
+    /// Local service routing constructs this; remote planners cannot.
+    #[serde(skip_deserializing)]
+    ProjectTaskStart {
+        project: String,
+        task: String,
+    },
+    /// Stop only an X-owned configured project task.
+    #[serde(skip_deserializing)]
+    ProjectTaskStop {
+        project: String,
+        task: String,
+    },
     /// Operates one app's window by reading its accessibility tree: click, type, navigate,
     /// verify. Always needs the person's scoped permission.
     Computer {
@@ -229,6 +248,7 @@ pub enum Requirement {
     SystemBrightness,
     SystemMedia,
     ScopedFiles,
+    ProjectProcess,
     CodingSession,
 }
 
@@ -259,6 +279,15 @@ impl Action {
             }
             Self::OpenRecentFile { extension, period } => {
                 format!("Find and open one {extension} file in Downloads modified {period}")
+            }
+            Self::OpenLoopback { target } => {
+                format!("Open verified local development endpoint {target}")
+            }
+            Self::ProjectTaskStart { project, task } => {
+                format!("Start configured task {task} in registered project {project}")
+            }
+            Self::ProjectTaskStop { project, task } => {
+                format!("Stop X-owned task {task} in registered project {project}")
             }
             Self::Copy { text } => {
                 format!(
@@ -338,6 +367,20 @@ impl Action {
                         "Recent-file voice actions currently support PDF files from yesterday only"
                             .into(),
                     );
+                }
+            }
+            Self::OpenLoopback { target } => {
+                safe_loopback_url(target)?;
+            }
+            Self::ProjectTaskStart { project, task } | Self::ProjectTaskStop { project, task } => {
+                if project.trim().is_empty()
+                    || project.chars().count() > 80
+                    || project.chars().any(char::is_control)
+                    || task.trim().is_empty()
+                    || task.chars().count() > 80
+                    || task.chars().any(char::is_control)
+                {
+                    return Err("Project task references must be 1-80 printable characters".into());
                 }
             }
             Self::Terminal { directory } | Self::Folder { directory } => {
@@ -465,6 +508,12 @@ impl Action {
             Self::FindRecentFile { .. } | Self::OpenRecentFile { .. } => {
                 Err("Recent-file actions run through the reviewed dependency graph".into())
             }
+            Self::OpenLoopback { target } => {
+                browser_or_opener("", safe_loopback_url(target)?.to_string())
+            }
+            Self::ProjectTaskStart { .. } | Self::ProjectTaskStop { .. } => {
+                Err("Configured project tasks run through the reviewed project service".into())
+            }
             Self::Terminal { directory } => {
                 terminal_argv(std::path::Path::new(directory), None, resolve)
             }
@@ -513,6 +562,7 @@ impl Action {
             self,
             Self::App { .. }
                 | Self::Url { .. }
+                | Self::OpenLoopback { .. }
                 | Self::Search { .. }
                 | Self::Opencode
                 | Self::Terminal { .. }
@@ -845,6 +895,30 @@ fn percent_encode(input: &str) -> String {
         }
     }
     out
+}
+
+/// Internal reviewed loopback HTTP only. This is deliberately separate from
+/// public URL validation so ordinary browser commands can never gain localhost.
+pub(crate) fn safe_loopback_url(raw: &str) -> Result<&str, String> {
+    const MSG: &str = "Only explicit HTTP loopback endpoints are supported";
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) || raw.len() > 1024 {
+        return Err(MSG.into());
+    }
+    let url = url::Url::parse(raw).map_err(|_| MSG)?;
+    if url.scheme() != "http"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.port().is_none()
+    {
+        return Err(MSG.into());
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) if ip.is_loopback() => {}
+        Some(url::Host::Ipv6(ip)) if ip.is_loopback() => {}
+        _ => return Err(MSG.into()),
+    }
+    Ok(raw)
 }
 
 /// Public HTTPS only: no credentials, localhost, IPs, odd ports or control chars.

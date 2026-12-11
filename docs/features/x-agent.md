@@ -340,6 +340,49 @@ planner do not receive an API for authoring argv or readiness values. Supervised
 process ownership, Stop, and readiness verification are deliberately a
 subsequent implementation slice.
 
+### Supervised configured project task execution
+
+A configured project task can now be started by an explicit local phrase such as
+"start project Demo task dev" or "start development server for project Demo".
+The service resolves the registered project and owner-configured task before
+review, then represents the start as a typed ProjectTask DAG job. Autonomous
+mode does not bypass this graph review.
+
+The reviewed scope includes the stable project identity/root, exact task
+metadata, argv boundaries, configured loopback readiness and a metadata identity
+for the resolved executable. Immediately before dispatch X re-resolves the
+project, task and executable and refuses any change.
+
+On Unix, X starts the task directly with Command argv in the exact project root,
+without a shell, in a new process group. stdin/stdout/stderr are detached to
+null; no command output is promoted to evidence. Readiness is polled for at most
+20 seconds using a bounded HTTP request to the configured loopback endpoint.
+Only HTTP 200-399 marks the DAG node Verified. Early process exit, timeout,
+cancellation or malformed readiness kills the owned process group and waits for
+it to exit.
+
+A ready server remains owned by the service after its DAG node completes.
+"stop project Demo task dev" resolves the same registered project/task key and
+can stop only that X-owned process. Service shutdown also reaps all remaining
+owned project processes. Configured project tasks share the scheduler's project
+resource with coding/test writers, so they cannot race project-wide mutation.
+
+This slice uses Unix process-group ownership. Windows start is explicitly
+unavailable rather than falling back to a detached process with weaker Stop
+semantics.
+
+An explicit local instruction such as "start development server for project Demo
+and open it" extends the reviewed graph with a second desktop node. The
+ProjectTask node publishes a typed Started proof containing the registered
+project/task identity, configured loopback readiness URL and owned PID only
+after the readiness probe succeeds. The browser node has a verified dependency
+edge to that producer. Immediately before dispatch it checks that the same PID
+is still owned by X under the same project/task key and that the endpoint is
+still explicit HTTP loopback. Only then does X construct the internal-only
+browser.open_loopback action. Public browser.open_url remains public-HTTPS-only,
+and remote planner JSON cannot construct the loopback action. Browser dispatch
+is reported as launched/unverified; X does not claim the page rendered.
+
 ### Owner-approved isolated project tests
 
 `x agent workflow test-project <registered-project-id> <suite>` plans a bounded,

@@ -19,12 +19,16 @@ pub enum Permission {
     QueueHarness,
     /// Queue a reviewed test preset whose input is an approved artifact edge.
     QueueTests,
+    /// Queue one owner-reviewed configured project task.
+    QueueProjectTask,
     /// Queue one explicitly reviewed desktop graph node.
     QueueDesktop,
     /// Execute the exact reviewed desktop step after acquiring the input lease.
     UseDesktop,
     /// Run one approved test suite in an owned Git worktree.
     RunTests,
+    /// Start one exact owner-configured argv-only project process.
+    StartProjectTask,
     /// Apply only one explicitly reviewed clean Git fast-forward.
     IntegrateFastForward,
 }
@@ -86,11 +90,13 @@ impl Grants {
         }
         let limit = match permission {
             Permission::InspectProject => (Duration::from_secs(600), 16),
-            Permission::QueueHarness | Permission::QueueTests | Permission::QueueDesktop => {
-                (Duration::from_secs(30 * 60), 1)
-            }
+            Permission::QueueHarness
+            | Permission::QueueTests
+            | Permission::QueueProjectTask
+            | Permission::QueueDesktop => (Duration::from_secs(30 * 60), 1),
             Permission::StartHarness
             | Permission::RunTests
+            | Permission::StartProjectTask
             | Permission::IntegrateFastForward
             | Permission::UseDesktop => (Duration::from_secs(60), 1),
         };
@@ -115,7 +121,9 @@ impl Grants {
                 Permission::StartHarness
                 | Permission::QueueHarness
                 | Permission::QueueTests
+                | Permission::QueueProjectTask
                 | Permission::RunTests
+                | Permission::StartProjectTask
                 | Permission::IntegrateFastForward,
                 Scope::Task {
                     project_id,
@@ -318,6 +326,7 @@ impl Grants {
         let queued = match permission {
             Permission::StartHarness => Permission::QueueHarness,
             Permission::RunTests => Permission::QueueTests,
+            Permission::StartProjectTask => Permission::QueueProjectTask,
             Permission::UseDesktop => Permission::QueueDesktop,
             _ => return Err("Queued authority cannot activate that operation".into()),
         };
@@ -412,7 +421,10 @@ impl Grants {
         }
         if matches!(
             permission,
-            Permission::QueueHarness | Permission::QueueTests | Permission::QueueDesktop
+            Permission::QueueHarness
+                | Permission::QueueTests
+                | Permission::QueueProjectTask
+                | Permission::QueueDesktop
         ) || grant.permission != permission
             || &grant.scope != scope
         {

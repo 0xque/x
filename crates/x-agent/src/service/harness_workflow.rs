@@ -6,6 +6,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::harness::Adapter;
+use crate::project_tasks::Registry as ProjectTaskRegistry;
 use crate::projects::{Project, Registry};
 use crate::workflows::dag::{Graph, Job};
 use crate::workflows::desktop_exec::{self, Prepared};
@@ -13,6 +14,7 @@ use crate::workflows::harness_exec::{
     ApprovedHarnessExecutor, Assignment, artifact_commands, planned_scope, proof_for,
     queue_permission, to_kind,
 };
+use crate::workflows::project_task_exec::{self, Prepared as PreparedProjectTask};
 use crate::workflows::recovery::{Claim, Journal, State};
 use crate::workflows::scheduler::{self, JobStops, NodeUpdate, Outcome};
 use crate::worktrees::Manager;
@@ -53,8 +55,10 @@ pub(super) struct PendingGraph {
     manager: Arc<Manager>,
     registry: Arc<Registry>,
     journal: Arc<Journal>,
+    support: PathBuf,
     jobs: Vec<Option<PlannedJob>>,
     desktop: Vec<Prepared>,
+    project_tasks: Vec<PreparedProjectTask>,
     correction: Option<Binding>,
     retry: Option<Claim>,
 }
@@ -66,6 +70,11 @@ impl PendingGraph {
             .iter()
             .flatten()
             .map(|job| job.project.root.clone())
+            .chain(
+                self.project_tasks
+                    .iter()
+                    .map(|task| task.project().root.clone()),
+            )
             .collect::<Vec<_>>();
         roots.sort();
         roots.dedup();
@@ -253,9 +262,11 @@ impl Service {
         let base = home.join(WORKTREE_FOLDER);
         let manager = Arc::new(Manager::new(base.clone(), home.clone()));
         let registry = Arc::new(Registry::new(support.to_path_buf(), home.clone()));
+        let task_registry = ProjectTaskRegistry::new(support.to_path_buf(), home.clone());
         let journal = Arc::new(Journal::new(support.join("workflow-journal")));
         let desktop =
             desktop_exec::prepare(&graph, self.machine().as_ref(), &self.workflow_config())?;
+        let project_tasks = project_task_exec::prepare(&graph, registry.as_ref(), &task_registry)?;
         let mut projects = HashMap::<String, (Project, String)>::new();
         let mut jobs = Vec::with_capacity(graph.nodes.len());
         let mut steps = Vec::with_capacity(graph.nodes.len());
@@ -288,6 +299,18 @@ impl Service {
                         ),
                         None,
                     )
+                }
+                Job::ProjectTask { .. } => {
+                    let prepared = project_tasks
+                        .iter()
+                        .find(|prepared| prepared.id() == node.id)
+                        .ok_or("The project task review is missing its exact node")?;
+                    steps.push(step(
+                        &prepared.description(),
+                        "runs owner-configured project code with your OS access; X verifies only the exact loopback readiness endpoint and owns the process until Stop",
+                    ));
+                    jobs.push(None);
+                    continue;
                 }
                 Job::Desktop { action } => {
                     let prepared = desktop
@@ -414,8 +437,10 @@ impl Service {
             manager,
             registry,
             journal,
+            support: support.to_path_buf(),
             jobs,
             desktop,
+            project_tasks,
             correction,
             retry,
         });

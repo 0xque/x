@@ -113,6 +113,7 @@ impl Resource {
 fn resource(node: &Node, executor: &dyn Executor) -> Resource {
     match &node.job {
         Job::Desktop { .. } => Resource::Desktop,
+        Job::ProjectTask { project_id, .. } => Resource::Project(project_id.clone()),
         Job::Harness { project_id, .. } | Job::Test { project_id, .. } => executor
             .verified_worktree_key(node)
             .filter(|key| {
@@ -737,6 +738,28 @@ mod tests {
     fn writing_jobs_cannot_share_the_same_project_concurrently() {
         let id = uuid::Uuid::new_v4().to_string();
         let graph = graph(&id, &id);
+        let mock = Arc::new(Mock::new(Outcome::Verified));
+        let report = run(
+            &graph,
+            Path::new("/tmp"),
+            mock.clone(),
+            &Cancellation::default(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(report.max_concurrent, 1);
+        assert_eq!(mock.peak.load(Ordering::SeqCst), 1);
+        assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn configured_project_task_serializes_with_project_writers() {
+        let project = uuid::Uuid::new_v4().to_string();
+        let mut graph = graph(&project, &project);
+        graph.nodes[0].job = Job::ProjectTask {
+            project_id: project.clone(),
+            task_id: "dev".into(),
+        };
         let mock = Arc::new(Mock::new(Outcome::Verified));
         let report = run(
             &graph,

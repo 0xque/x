@@ -280,7 +280,7 @@ fn validate_task(task: &ProjectTask) -> Result<(), String> {
     Ok(())
 }
 
-fn normalize_id(raw: &str) -> Result<String, String> {
+pub fn normalize_id(raw: &str) -> Result<String, String> {
     let id = raw.trim().to_ascii_lowercase();
     if id.is_empty()
         || id.len() > 40

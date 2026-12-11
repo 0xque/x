@@ -355,6 +355,7 @@ pub struct Service {
     editor: Arc<crate::edit::Editor>,
     workflow_dirs: Arc<Mutex<Option<(PathBuf, PathBuf)>>>,
     machine: Arc<Mutex<Arc<dyn crate::workflows::Host>>>,
+    project_processes: Arc<crate::project_processes::Manager>,
 }
 
 fn now() -> u64 {
@@ -436,6 +437,7 @@ impl Service {
             editor: Arc::new(crate::edit::Editor::default()),
             workflow_dirs: Arc::new(Mutex::new(None)),
             machine: Arc::new(Mutex::new(Arc::new(crate::workflows::system::SystemHost))),
+            project_processes: Arc::new(crate::project_processes::Manager::default()),
         }
     }
 
@@ -451,6 +453,10 @@ impl Service {
 
     pub fn emit(&self, kind: &str, text: &str) {
         emit(&mut self.lock(), kind, text);
+    }
+
+    pub(crate) fn project_processes(&self) -> Arc<crate::project_processes::Manager> {
+        Arc::clone(&self.project_processes)
     }
 
     /// Enable the local, redacted action audit before starting the service.

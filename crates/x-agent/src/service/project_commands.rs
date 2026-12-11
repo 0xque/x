@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use crate::harness::{Kind, Session, SessionId};
+use crate::project_tasks::Registry as ProjectTaskRegistry;
 use crate::projects::{Project, Registry};
+use crate::workflows::dag::{Graph, Job, Node, PROOF_VERSION};
+use crate::workflows::model::{OnFailure, StepAction};
 
 use super::edit::{step, task};
 use super::{
@@ -14,6 +17,15 @@ pub(super) enum Command {
     Find(String),
     Select(String),
     Open(String),
+    StartTask {
+        project: String,
+        task: String,
+        open_endpoint: bool,
+    },
+    StopTask {
+        project: String,
+        task: String,
+    },
     SavedSessions,
     Resume(String),
 }
@@ -28,6 +40,15 @@ pub(super) fn parse(input: &str) -> Option<Command> {
     let spoken = crate::tools::strip_wake_word(input);
     let normalized = spoken.trim_end_matches(['.', '?']).trim_end();
     let lower = normalized.to_lowercase();
+    let (task_text, open_endpoint) = [" and open it", " then open it"]
+        .iter()
+        .find_map(|suffix| {
+            lower
+                .strip_suffix(suffix)
+                .map(|trimmed| (&normalized[..trimmed.len()], true))
+        })
+        .unwrap_or((normalized, false));
+    let task_lower = task_text.to_lowercase();
     match lower.as_str() {
         "list projects"
         | "list registered projects"
@@ -37,6 +58,66 @@ pub(super) fn parse(input: &str) -> Option<Command> {
         "list saved sessions" => return Some(Command::SavedSessions),
         _ => {}
     }
+    for (prefix, command) in [
+        ("start configured development server for project ", true),
+        ("start development server for project ", true),
+        ("stop configured development server for project ", false),
+        ("stop development server for project ", false),
+    ] {
+        if task_lower.starts_with(prefix) {
+            let project = task_text[prefix.len()..].trim();
+            if project.is_empty() {
+                return None;
+            }
+            return Some(if command {
+                Command::StartTask {
+                    project: project.into(),
+                    task: "development server".into(),
+                    open_endpoint,
+                }
+            } else {
+                if open_endpoint {
+                    return None;
+                }
+                Command::StopTask {
+                    project: project.into(),
+                    task: "development server".into(),
+                }
+            });
+        }
+    }
+    for (verb, start) in [
+        ("start project ", true),
+        ("run project ", true),
+        ("stop project ", false),
+    ] {
+        if let Some(rest) = task_lower.strip_prefix(verb)
+            && let Some(at) = rest.find(" task ")
+        {
+            let offset = verb.len();
+            let project = task_text[offset..offset + at].trim();
+            let task = task_text[offset + at + " task ".len()..].trim();
+            if project.is_empty() || task.is_empty() {
+                return None;
+            }
+            return Some(if start {
+                Command::StartTask {
+                    project: project.into(),
+                    task: task.into(),
+                    open_endpoint,
+                }
+            } else {
+                if open_endpoint {
+                    return None;
+                }
+                Command::StopTask {
+                    project: project.into(),
+                    task: task.into(),
+                }
+            });
+        }
+    }
+
     for (prefix, command) in [
         ("find project ", Command::Find as fn(String) -> Command),
         ("find my project ", Command::Find),
@@ -68,6 +149,88 @@ impl Service {
         self.session_store()
             .map(|(registry, _)| registry)
             .ok_or_else(|| "Project storage is not configured".into())
+    }
+
+    fn project_task_registry(&self) -> Result<ProjectTaskRegistry, String> {
+        let (directory, home) = self
+            .session_storage
+            .lock()
+            .map_err(|_| "Project task storage is unavailable")?
+            .clone()
+            .ok_or("Project task storage is not configured")?;
+        Ok(ProjectTaskRegistry::new(directory, home))
+    }
+
+    fn plan_registered_project_task(
+        &self,
+        project: &str,
+        task: &str,
+        open_endpoint: bool,
+    ) -> Result<Task, String> {
+        let registry = self.project_registry()?;
+        let project = registry.validated_resolve(project)?;
+        let (_, configured) = self
+            .project_task_registry()?
+            .validated_resolve(&project.id.to_string(), task)?;
+        let mut nodes = vec![Node {
+            id: "project-task".into(),
+            after: vec![],
+            requires: vec![],
+            requires_verified: vec![],
+            required_change: None,
+            required_commit: false,
+            inputs: vec![],
+            job: Job::ProjectTask {
+                project_id: project.id.to_string(),
+                task_id: configured.id,
+            },
+            on_failure: OnFailure::Stop,
+        }];
+        if open_endpoint {
+            nodes.push(Node {
+                id: "open-local".into(),
+                after: vec![],
+                requires: vec![],
+                requires_verified: vec!["project-task".into()],
+                required_change: None,
+                required_commit: false,
+                inputs: vec![],
+                job: Job::Desktop {
+                    action: StepAction::OpenProjectTaskEndpoint {
+                        ready_by: "project-task".into(),
+                    },
+                },
+                on_failure: OnFailure::Stop,
+            });
+        }
+        let graph = Graph {
+            version: PROOF_VERSION,
+            id: format!("task-{}", uuid::Uuid::new_v4().simple()),
+            name: if open_endpoint {
+                format!(
+                    "Start {} · {} and open local endpoint",
+                    project.name, configured.name
+                )
+            } else {
+                format!("Start {} · {}", project.name, configured.name)
+            },
+            triggers: vec![],
+            roadmap: None,
+            nodes,
+        };
+        self.plan_graph_review(graph, None, None)
+    }
+
+    fn stop_registered_project_task(&self, project: &str, task: &str) -> Result<String, String> {
+        let project = self.project_registry()?.validated_resolve(project)?;
+        let (_, configured) = self
+            .project_task_registry()?
+            .validated_resolve(&project.id.to_string(), task)?;
+        if self.project_processes.stop(project.id, &configured.id)? {
+            Ok(format!("Stopped {} · {}", project.name, configured.name))
+        } else {
+            Err("That configured project task is not running under X".into())
+        }
     }
 
     /// The UI may list registered project identities without starting a
@@ -117,6 +280,17 @@ impl Service {
             }
             Command::Select(query) => Pending::Select(registry.validated_resolve(&query)?),
             Command::Open(query) => Pending::Open(registry.validated_resolve(&query)?),
+            Command::StartTask {
+                project,
+                task,
+                open_endpoint,
+            } => {
+                return self.plan_registered_project_task(&project, &task, open_endpoint);
+            }
+            Command::StopTask { project, task } => {
+                self.begin_instant("Stop configured project task")?;
+                return self.end_instant(self.stop_registered_project_task(&project, &task));
+            }
             Command::SavedSessions => {
                 let workspace = self.workspace_path().ok_or("Choose a project first")?;
                 self.begin_instant("List saved sessions")?;
@@ -318,6 +492,31 @@ mod spoken_project_command_tests {
         assert!(
             matches!(parse("find my project X"), Some(Command::Find(ref query)) if query == "X")
         );
+    }
+
+    #[test]
+    fn configured_project_task_phrases_resolve_only_project_and_task_names() {
+        assert!(matches!(
+            parse("Friday, start development server for project X"),
+            Some(Command::StartTask { ref project, ref task, open_endpoint: false })
+                if project == "X" && task == "development server"
+        ));
+        assert!(matches!(
+            parse("start project X task dev"),
+            Some(Command::StartTask { ref project, ref task, open_endpoint: false })
+                if project == "X" && task == "dev"
+        ));
+        assert!(matches!(
+            parse("start development server for project X and open it"),
+            Some(Command::StartTask { ref project, ref task, open_endpoint: true })
+                if project == "X" && task == "development server"
+        ));
+        assert!(matches!(
+            parse("stop project X task dev"),
+            Some(Command::StopTask { ref project, ref task })
+                if project == "X" && task == "dev"
+        ));
+        assert!(parse("start project X task").is_none());
     }
 
     #[test]

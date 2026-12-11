@@ -18,6 +18,7 @@ use super::scheduler::{Executor, Outcome};
 use super::{paths, steps};
 use crate::cancellation::Cancellation;
 use crate::grants::{Grants, Permission, Receipt, Scope};
+use crate::project_processes::{Manager as ProjectProcessManager, Started as ProjectTaskStarted};
 use crate::tools::{self, Action, ExecutionOutcome};
 use crate::wm::{Cap, WinInfo};
 
@@ -71,12 +72,14 @@ enum Target {
     Existing { window: WindowKey },
     FromNode { node: String },
     FileFromNode { node: String },
+    LoopbackFromNode { node: String },
 }
 
 #[derive(Default)]
 pub(crate) struct Resolution {
     window: Option<WinInfo>,
     file: Option<crate::recent_files::FileKey>,
+    project_task: Option<ProjectTaskStarted>,
 }
 
 #[derive(Clone)]
@@ -109,6 +112,9 @@ impl Prepared {
             Target::FileFromNode { node } => {
                 format!(" · exact local file metadata proved by predecessor {node}")
             }
+            Target::LoopbackFromNode { node } => {
+                format!(" · live X-owned loopback endpoint proved by predecessor {node}")
+            }
         };
         format!(
             "{} · {}{target} · 15-second window wait limit",
@@ -123,6 +129,7 @@ impl Prepared {
             .map(WindowKey::new)
             .transpose()?;
         let file = resolved.and_then(|resolved| resolved.file.as_ref());
+        let project_task = resolved.and_then(|resolved| resolved.project_task.as_ref());
         let intent = serde_json::to_string(&serde_json::json!({
             "node": self.node,
             "binding": self.target,
@@ -130,6 +137,7 @@ impl Prepared {
             "actions": self.actions,
             "resolved_window": target,
             "resolved_file": file,
+            "resolved_project_task": project_task,
         }))
         .map_err(|_| "Cannot represent the reviewed desktop operation")?;
         Ok(Scope::Desktop {
@@ -174,6 +182,7 @@ impl Prepared {
             Target::Existing { window } => Ok(Resolution {
                 window: Some(window.current(host)?),
                 file: None,
+                project_task: None,
             }),
             Target::FromNode { node } => {
                 let win = context
@@ -183,6 +192,7 @@ impl Prepared {
                 Ok(Resolution {
                     window: Some(WindowKey::new(win)?.current(host)?),
                     file: None,
+                    project_task: None,
                 })
             }
             Target::FileFromNode { node } => {
@@ -194,7 +204,11 @@ impl Prepared {
                 Ok(Resolution {
                     window: None,
                     file: Some(file.clone()),
+                    project_task: None,
                 })
+            }
+            Target::LoopbackFromNode { .. } => {
+                Err("Project-task loopback output must be revalidated by the graph executor".into())
             }
         }
     }
@@ -265,7 +279,7 @@ pub(crate) fn prepare(
                 extension: extension.clone(),
                 period: period.clone(),
             }],
-            StepAction::OpenFoundFile { .. } => vec![],
+            StepAction::OpenFoundFile { .. } | StepAction::OpenProjectTaskEndpoint { .. } => vec![],
             StepAction::RunAction { phrase } => {
                 let actions = tools::plan_rules(phrase).ok_or("The action phrase is no longer understood")?;
                 if actions.iter().any(|action| matches!(action,
@@ -301,6 +315,9 @@ pub(crate) fn prepare(
             StepAction::OpenFoundFile { found_by } => Target::FileFromNode {
                 node: found_by.clone(),
             },
+            StepAction::OpenProjectTaskEndpoint { ready_by } => Target::LoopbackFromNode {
+                node: ready_by.clone(),
+            },
             _ => Target::None,
         };
         Ok(Prepared { node: node.clone(), target, directory, actions })
@@ -330,6 +347,8 @@ pub(crate) struct DesktopExecutor {
     acquire: AcquireInput,
     grants: Arc<Grants>,
     journal: Arc<Journal>,
+    project_task_outputs: Option<crate::workflows::project_task_exec::Outputs>,
+    project_processes: Option<Arc<ProjectProcessManager>>,
     context: Mutex<Context>,
     reasons: Mutex<HashMap<String, String>>,
     execution: Mutex<HashMap<String, ExecutionOutcome>>,
@@ -381,10 +400,22 @@ impl DesktopExecutor {
             acquire,
             grants,
             journal,
+            project_task_outputs: None,
+            project_processes: None,
             context: Mutex::new(Context::default()),
             reasons: Mutex::new(HashMap::new()),
             execution: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub(crate) fn with_project_task_outputs(
+        mut self,
+        outputs: crate::workflows::project_task_exec::Outputs,
+        processes: Arc<ProjectProcessManager>,
+    ) -> Self {
+        self.project_task_outputs = Some(outputs);
+        self.project_processes = Some(processes);
+        self
     }
 
     pub(crate) fn reversals(&self) -> Vec<Reversal> {
@@ -414,9 +445,43 @@ impl DesktopExecutor {
             .context
             .lock()
             .map_err(|_| "Desktop evidence unavailable")?;
-        let resolved = assignment
-            .prepared
-            .resolve(self.host.as_ref(), &context, &self.cfg)?;
+        let mut resolved = match &assignment.prepared.target {
+            Target::LoopbackFromNode { node } => {
+                let outputs = self
+                    .project_task_outputs
+                    .as_ref()
+                    .ok_or("Project task output channel is unavailable")?;
+                let started = outputs
+                    .lock()
+                    .map_err(|_| "Project task output channel is unavailable")?
+                    .get(node)
+                    .cloned()
+                    .ok_or("The required predecessor did not prove a loopback endpoint")?;
+                let processes = self
+                    .project_processes
+                    .as_ref()
+                    .ok_or("Project process manager is unavailable")?;
+                if !processes.is_running(&started) {
+                    return Err(
+                        "The project task that proved this loopback endpoint is no longer running"
+                            .into(),
+                    );
+                }
+                tools::safe_loopback_url(&started.readiness)?;
+                Resolution {
+                    project_task: Some(started),
+                    ..Resolution::default()
+                }
+            }
+            _ => assignment
+                .prepared
+                .resolve(self.host.as_ref(), &context, &self.cfg)?,
+        };
+        // Keep only the proof fields relevant to this target. This makes the
+        // activation scope deterministic and prevents accidental cross-binding.
+        if !matches!(assignment.prepared.target, Target::LoopbackFromNode { .. }) {
+            resolved.project_task = None;
+        }
         let opened = context.opened.clone();
         drop(context);
         let scope = assignment.prepared.scope(self.run, Some(&resolved))?;
@@ -433,6 +498,10 @@ impl DesktopExecutor {
             stop,
             acquire: &self.acquire,
             target: resolved.window.as_ref(),
+            loopback: resolved
+                .project_task
+                .as_ref()
+                .map(|started| started.readiness.as_str()),
             launched: AtomicBool::new(false),
             consumed: AtomicBool::new(false),
             grants: &self.grants,
@@ -447,6 +516,7 @@ impl DesktopExecutor {
             StepAction::WaitForWindow { .. }
                 | StepAction::FindRecentFile { .. }
                 | StepAction::OpenFoundFile { .. }
+                | StepAction::OpenProjectTaskEndpoint { .. }
         ) {
             host.consume_dispatch()?;
         }
@@ -455,8 +525,14 @@ impl DesktopExecutor {
             &host,
             &self.cfg,
             &opened,
-            resolved.window.as_ref(),
-            resolved.file.as_ref(),
+            steps::BoundInputs {
+                window: resolved.window.as_ref(),
+                file: resolved.file.as_ref(),
+                loopback: resolved
+                    .project_task
+                    .as_ref()
+                    .map(|started| started.readiness.as_str()),
+            },
             &mut |_| {},
         );
         if !host.consumed.load(Ordering::SeqCst)
@@ -597,6 +673,7 @@ struct NodeHost<'a> {
     stop: &'a Cancellation,
     acquire: &'a AcquireInput,
     target: Option<&'a WinInfo>,
+    loopback: Option<&'a str>,
     launched: AtomicBool,
     consumed: AtomicBool,
     grants: &'a Grants,
@@ -624,7 +701,15 @@ impl NodeHost<'_> {
     }
 
     fn execute(&self, action: &Action) -> Result<ExecutionOutcome, String> {
-        if !self.prepared.actions.contains(action) {
+        let proof_bound_loopback = matches!(
+            (&self.prepared.target, action, self.loopback),
+            (
+                Target::LoopbackFromNode { .. },
+                Action::OpenLoopback { target },
+                Some(expected)
+            ) if target == expected
+        );
+        if !self.prepared.actions.contains(action) && !proof_bound_loopback {
             return Err("The action changed after desktop review".into());
         }
         self.mutation(|| {

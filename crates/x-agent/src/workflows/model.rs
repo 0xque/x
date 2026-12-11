@@ -118,6 +118,12 @@ pub enum StepAction {
     OpenFoundFile {
         found_by: String,
     },
+    /// Internal consumer of a verified readiness endpoint produced by an
+    /// X-owned configured project-task DAG node.
+    #[serde(skip_deserializing)]
+    OpenProjectTaskEndpoint {
+        ready_by: String,
+    },
     /// An OpenCode run in a folder, under OpenCode's own permission gates.
     OpencodeTask {
         goal: String,
@@ -143,6 +149,7 @@ impl StepAction {
             Self::TypeText { .. } => vec!["input.type"],
             Self::FindRecentFile { .. } => vec!["files.find_recent"],
             Self::OpenFoundFile { .. } => vec!["files.open_recent"],
+            Self::OpenProjectTaskEndpoint { .. } => vec!["browser.open_loopback"],
             Self::RunAction { phrase } => tools::plan_rules(phrase)
                 .map(|actions| {
                     actions
@@ -185,6 +192,9 @@ impl StepAction {
             Self::OpenFoundFile { found_by } => {
                 format!("Open the exact file proved by step {found_by}")
             }
+            Self::OpenProjectTaskEndpoint { ready_by } => {
+                format!("Open the verified local endpoint proved by step {ready_by}")
+            }
             Self::RunAction { phrase } => format!("Run: {phrase}"),
             Self::OpencodeTask { goal, directory } => {
                 format!("OpenCode in {directory}: {goal}")
@@ -202,6 +212,9 @@ impl StepAction {
             Self::OpenUrl { .. } => "opens a website",
             Self::FindRecentFile { .. } => "reads bounded local file metadata in Downloads",
             Self::OpenFoundFile { .. } => "opens one exact verified ordinary local file",
+            Self::OpenProjectTaskEndpoint { .. } => {
+                "opens one verified X-owned local development endpoint"
+            }
             Self::TypeText { .. } => "inserts text into a local text editor",
             Self::RunAction { .. } => "runs an X action",
             Self::CloseOpenedWindow { .. } => "closes a window opened by this run",
@@ -262,6 +275,7 @@ impl Workflow {
                 StepAction::OpenUrl { .. }
                     | StepAction::RunAction { .. }
                     | StepAction::OpenFoundFile { .. }
+                    | StepAction::OpenProjectTaskEndpoint { .. }
                     | StepAction::TypeText { .. }
                     | StepAction::OpencodeTask { .. }
                     | StepAction::CloseOpenedWindow { .. }
@@ -439,6 +453,13 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
                 Ok(())
             } else {
                 Err("The file-producing step id is invalid".into())
+            }
+        }
+        StepAction::OpenProjectTaskEndpoint { ready_by } => {
+            if slug_ok(ready_by) {
+                Ok(())
+            } else {
+                Err("The project-task producer step id is invalid".into())
             }
         }
         StepAction::RunAction { phrase } => {

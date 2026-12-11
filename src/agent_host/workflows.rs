@@ -58,6 +58,20 @@ fn permission_preview(graph: &Graph) -> serde_json::Value {
                 "runs_project_scripts": true,
                 "requires_registered_project": true,
             }),
+            Job::ProjectTask {
+                project_id,
+                task_id,
+            } => serde_json::json!({
+                "node_id": node.id,
+                "operation": "configured_project_task",
+                "approval": "task_scoped_one_use",
+                "project_id": project_id,
+                "task_id": task_id,
+                "argv_source": "owner_local_registry_only",
+                "readiness": "configured_loopback_http",
+                "process_ownership": "x_owned_process_group",
+                "requires_registered_project": true,
+            }),
             Job::Harness {
                 harness,
                 project_id,

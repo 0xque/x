@@ -21,6 +21,7 @@ const LIN: &[&str] = &["linux"];
 pub enum ParameterKind {
     InstalledApp,
     PublicHttpsUrl,
+    LoopbackHttpUrl,
     OptionalBrowser,
     SearchSite,
     Text,
@@ -32,6 +33,8 @@ pub enum ParameterKind {
     ScopedDirectory,
     FileExtension,
     TimePeriod,
+    ProjectRef,
+    TaskRef,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -52,6 +55,7 @@ pub enum OutputKind {
     LocalFile,
     Observation,
     WorkResult,
+    LoopbackEndpoint,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -310,6 +314,20 @@ impl Capability {
                             "ordinary local Downloads folder detected".into()
                         } else {
                             "ordinary local Downloads folder is unavailable".into()
+                        },
+                    }
+                }
+                Requirement::ProjectProcess => {
+                    #[cfg(unix)]
+                    let state = AvailabilityState::NeedsRuntime;
+                    #[cfg(not(unix))]
+                    let state = AvailabilityState::Unavailable;
+                    Availability {
+                        state,
+                        reason: if cfg!(unix) {
+                            "owner-configured task, exact executable and loopback readiness are resolved at review".into()
+                        } else {
+                            "owned long-running project process groups are not implemented on this platform".into()
                         },
                     }
                 }
@@ -973,6 +991,60 @@ registry! {
         timeout_secs: 8,
         undo: Undo::None,
         preconditions: "The discovery predecessor must prove one unchanged ordinary file; executable files and ambiguous matches are refused.",
+    };
+    OPEN_LOOPBACK: Action::OpenLoopback { .. } => Capability {
+        id: "browser.open_loopback",
+        category: "Developer",
+        title: "Open verified local endpoint",
+        description: "Open one explicit HTTP loopback endpoint only after an X-owned configured project task proves readiness.",
+        example: "",
+        parameters: &[Parameter { name: "target", kind: ParameterKind::LoopbackHttpUrl, description: "Verified 127.0.0.1 or ::1 HTTP URL with an explicit port" }],
+        outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Local browser opener dispatch; page rendering is not claimed" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::ProjectProcess, Requirement::Launch],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::DispatchOnly,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 8,
+        undo: Undo::None,
+        preconditions: "A reviewed predecessor must still be the same X-owned ready project process when the endpoint is consumed.",
+    };
+    PROJECT_TASK_START: Action::ProjectTaskStart { .. } => Capability {
+        id: "developer.project_task.start",
+        category: "Developer",
+        title: "Start configured project task",
+        description: "Start one owner-configured argv-only task in an exact registered project and verify its loopback readiness.",
+        example: "",
+        parameters: &[Parameter { name: "project", kind: ParameterKind::ProjectRef, description: "Existing registered project ID, name or exact alias" }, Parameter { name: "task", kind: ParameterKind::TaskRef, description: "Existing owner-configured task ID or exact name" }],
+        outputs: &[Output { name: "readiness", kind: OutputKind::LoopbackEndpoint, description: "Verified configured HTTP loopback readiness endpoint owned by the running task" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::ProjectProcess],
+        platforms: LIN_MAC,
+        handler: Handler::WorkflowService,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::Cooperative,
+        timeout_secs: 20,
+        undo: Undo::None,
+        preconditions: "Project and task metadata must be unchanged after review; argv has no shell; executable identity is rechecked; process stays X-owned.",
+    };
+    PROJECT_TASK_STOP: Action::ProjectTaskStop { .. } => Capability {
+        id: "developer.project_task.stop",
+        category: "Developer",
+        title: "Stop owned project task",
+        description: "Stop only the exact configured project process currently owned by X.",
+        example: "",
+        parameters: &[Parameter { name: "project", kind: ParameterKind::ProjectRef, description: "Existing registered project ID, name or exact alias" }, Parameter { name: "task", kind: ParameterKind::TaskRef, description: "Existing owner-configured task ID or exact name" }],
+        outputs: &[Output { name: "process", kind: OutputKind::SystemState, description: "Owned process group is no longer running" }],
+        risk: Risk::Consequential,
+        permissions: &[Requirement::ProjectProcess],
+        platforms: LIN_MAC,
+        handler: Handler::WorkflowService,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 5,
+        undo: Undo::None,
+        preconditions: "The process must already be owned by X under the exact registered project/task key.",
     };
     COMPUTER: Action::Computer { .. } => Capability {
         id: "computer.operate",
