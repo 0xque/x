@@ -202,73 +202,121 @@ pub(crate) fn find_one_on(
     if extension != "pdf" {
         return Err("Recent-file voice discovery currently supports PDF files only".into());
     }
-    let root = scoped_root(home, query.root)?;
-    let mut queue = VecDeque::from([(root, 0usize)]);
+    find_unique(
+        query.root,
+        home,
+        &query.describe(),
+        |entry| {
+            entry
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case(&extension))
+        },
+        |metadata| modified_date(metadata) == Some(expected),
+    )
+}
+
+pub(crate) fn validate_download_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 255
+        || name.trim() != name
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | ':' | '"' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err("Give one exact filename in Downloads, without a directory".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn find_named_download(name: &str, home: &Path) -> Result<FileKey, String> {
+    validate_download_name(name)?;
+    find_unique(
+        Root::Downloads,
+        home,
+        &format!("filename {name:?}"),
+        |entry| entry.file_name() == name,
+        |_| true,
+    )
+}
+
+impl FileKey {
+    pub(crate) fn describe_download(&self, home: &Path) -> Result<String, String> {
+        let path = self.current(home, Root::Downloads)?;
+        let root = scoped_root(home, Root::Downloads)?;
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| "The file left Downloads")?;
+        Ok(format!(
+            "Found {:?} in Downloads ({} bytes)",
+            relative, self.len
+        ))
+    }
+}
+
+fn find_unique(
+    selected_root: Root,
+    home: &Path,
+    description: &str,
+    name_matches: impl Fn(&fs::DirEntry) -> bool,
+    metadata_matches: impl Fn(&fs::Metadata) -> bool,
+) -> Result<FileKey, String> {
+    let root = scoped_root(home, selected_root)?;
+    let mut queue = VecDeque::from([(root.clone(), 0usize)]);
     let mut inspected = 0usize;
-    let mut matches = Vec::new();
+    let mut result = None;
 
     while let Some((directory, depth)) = queue.pop_front() {
+        if directory.canonicalize().ok().as_ref() != Some(&directory) {
+            return Err("A folder changed while searching Downloads".into());
+        }
         let read = fs::read_dir(&directory)
-            .map_err(|_| format!("Could not read the {} folder", query.root.label()))?;
-        for entry in read.flatten() {
+            .map_err(|_| format!("Could not read the {} folder", selected_root.label()))?;
+        for entry in read {
             if inspected >= MAX_WALK {
-                return Err("Recent-file search exceeded its bounded scan limit".into());
+                return Err("Downloads search exceeded its bounded scan limit".into());
             }
             inspected += 1;
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.') {
+            let entry = entry.map_err(|_| "Could not inspect a Downloads entry")?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
+            let file_type = entry.file_type().map_err(|_| "A Downloads entry changed")?;
             if file_type.is_dir() {
                 if depth < MAX_DEPTH {
                     queue.push_back((entry.path(), depth + 1));
                 }
                 continue;
             }
-            if !file_type.is_file()
-                || !entry
-                    .path()
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .is_some_and(|value| value.eq_ignore_ascii_case(&extension))
-            {
+            if !file_type.is_file() || !name_matches(&entry) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if modified_date(&metadata) != Some(expected) || executable(&entry.path(), &metadata) {
+            let metadata = entry
+                .metadata()
+                .map_err(|_| "A matching Downloads entry changed")?;
+            let path = entry.path();
+            if !metadata_matches(&metadata) || executable(&path, &metadata) {
                 continue;
             }
-            matches.push(FileKey::from_path(&entry.path())?);
-            if matches.len() > 1 {
-                break;
+            let key = FileKey::from_path(&path)?;
+            if key.path != path || !key.path.starts_with(&root) {
+                return Err("A matching file changed or left Downloads".into());
             }
-        }
-        if matches.len() > 1 {
-            break;
+            if result.is_some() {
+                return Err(format!(
+                    "More than one {} matched {description}; narrow the request before opening anything",
+                    selected_root.label()
+                ));
+            }
+            result = Some(key);
         }
     }
 
-    match matches.as_slice() {
-        [] => Err(format!(
-            "No {} matched {}",
-            query.root.label(),
-            query.describe()
-        )),
-        [file] => Ok(file.clone()),
-        _ => Err(format!(
-            "More than one {} matched {}; narrow the request before opening anything",
-            query.root.label(),
-            query.describe()
-        )),
-    }
+    let key =
+        result.ok_or_else(|| format!("No {} matched {description}", selected_root.label()))?;
+    key.current(home, selected_root)?;
+    Ok(key)
 }
 
 pub fn open_exact(key: &FileKey, home: &Path, root: Root) -> Result<String, String> {
@@ -332,6 +380,59 @@ mod tests {
             symlink(&outside, downloads.join("linked.pdf")).unwrap();
             assert!(find_one_on(&Query::yesterday_pdf(), home, date).is_err());
         }
+    }
+
+    #[test]
+    fn named_download_requires_one_exact_ordinary_match_in_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let downloads = home.join("Downloads");
+        let receipts = downloads.join("Receipts");
+        fs::create_dir_all(&receipts).unwrap();
+        let name = "Trip report.txt";
+        fs::write(home.join(name), b"out of scope").unwrap();
+        fs::write(receipts.join(name), b"metadata only").unwrap();
+
+        let file = find_named_download(name, home).unwrap();
+        assert_eq!(file.display_name(), name);
+        assert!(file.describe_download(home).unwrap().contains("Receipts"));
+        assert!(find_named_download("trip report.txt", home).is_err());
+        fs::write(downloads.join(name), b"duplicate").unwrap();
+        assert!(
+            find_named_download(name, home)
+                .unwrap_err()
+                .contains("More than one")
+        );
+
+        for unsafe_name in [
+            "../Trip report.txt",
+            "/tmp/report.txt",
+            "C:report.txt",
+            ".hidden",
+            "report.txt\n",
+        ] {
+            assert!(find_named_download(unsafe_name, home).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn named_download_excludes_links_and_executables() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let downloads = home.join("Downloads");
+        fs::create_dir(&downloads).unwrap();
+        let target = home.join("outside.txt");
+        fs::write(&target, b"outside").unwrap();
+        symlink(&target, downloads.join("linked.txt")).unwrap();
+        assert!(find_named_download("linked.txt", home).is_err());
+
+        let executable = downloads.join("runnable.txt");
+        fs::write(&executable, b"fixture").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(find_named_download("runnable.txt", home).is_err());
     }
 
     #[test]

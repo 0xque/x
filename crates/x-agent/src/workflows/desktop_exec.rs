@@ -275,6 +275,7 @@ pub(crate) fn prepare(
             StepAction::OpenDirectory { .. } => vec![Action::Folder { directory: directory.as_ref().unwrap().display().to_string() }],
             StepAction::OpenTerminal { .. } => vec![Action::Terminal { directory: directory.as_ref().unwrap().display().to_string() }],
             StepAction::OpenUrl { url } => vec![Action::Url { target: url.clone(), browser: String::new() }],
+            StepAction::FindNamedDownload { name } => vec![Action::FindNamedDownload { name: name.clone() }],
             StepAction::FindRecentFile { extension, period } => vec![Action::FindRecentFile {
                 extension: extension.clone(),
                 period: period.clone(),
@@ -517,6 +518,7 @@ impl DesktopExecutor {
             step.action,
             StepAction::WaitForWindow { .. }
                 | StepAction::FindRecentFile { .. }
+                | StepAction::FindNamedDownload { .. }
                 | StepAction::OpenFoundFile { .. }
                 | StepAction::OpenProjectTaskEndpoint { .. }
         ) {

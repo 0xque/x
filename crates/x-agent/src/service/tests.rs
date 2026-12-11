@@ -4312,6 +4312,65 @@ fn set_service_fixture_yesterday(path: &std::path::Path) {
     );
 }
 
+#[test]
+fn spoken_named_download_stays_local_and_reports_exact_metadata_after_review() {
+    struct NoModel;
+    impl Planner for NoModel {
+        fn name(&self) -> String {
+            "must not run".into()
+        }
+        fn plan(&self, _text: &str, _smart: bool) -> Result<tools::Reply, String> {
+            panic!("a local file name must not reach the planner")
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let downloads = home.join("Downloads").join("Receipts");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("Trip report.txt"), b"PRIVATE").unwrap();
+    let (service, _, foreground) = rig();
+    service.set_planner(Some(Arc::new(NoModel)));
+    service.set_workflow_dirs(home.join("support/workflows"), home.to_path_buf());
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    service.set_machine(host.clone());
+
+    for input in [
+        r#"Friday, find downloaded file named "../Trip report.txt""#,
+        r#"Friday, find downloaded file named "Trip report.txt"#,
+        r#"Friday, open Firefox then find downloaded file named "Trip report.txt""#,
+    ] {
+        assert!(!service.needs_model(input));
+        assert!(service.plan_spoken(input, Mode::Actions).is_err());
+    }
+
+    let text = r#"Friday, find downloaded file named "Trip report.txt""#;
+    assert!(!service.needs_model(text));
+    let task = service.plan_spoken(text, Mode::Actions).unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    assert!(host.log().is_empty());
+    service.approve(task.id).unwrap();
+    let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Completed, "{:?}", done.task);
+    let task = done.task.unwrap();
+    assert!(task.steps[0].detail.contains("Trip report.txt"), "{task:?}");
+    assert!(task.steps[0].detail.contains("7 bytes"), "{task:?}");
+    assert!(
+        done.events
+            .iter()
+            .all(|event| !event.text.contains("PRIVATE"))
+    );
+    assert!(host.log().is_empty());
+    assert!(foreground.launched.lock().unwrap().is_empty());
+    assert!(
+        tools::parse_plan_json(
+            r#"{"steps":[{"kind":"findnameddownload","name":"Trip report.txt"}]}"#
+        )
+        .is_err()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn spoken_recent_pdf_request_runs_as_reviewed_file_dependency_without_reading_contents() {

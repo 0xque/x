@@ -14,7 +14,7 @@ const MAX_QUERY: usize = 300;
 mod outcome;
 mod rules;
 pub use rules::plan_rules;
-pub(crate) use rules::{append_steps, plan_rules_in};
+pub(crate) use rules::{append_steps, is_named_download_request, plan_rules_in};
 pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
 
@@ -162,6 +162,11 @@ pub enum Action {
     Folder {
         directory: String,
     },
+    /// Search Downloads by exact local filename without opening or reading the file.
+    #[serde(skip_deserializing)]
+    FindNamedDownload {
+        name: String,
+    },
     /// Find exactly one ordinary PDF in Downloads by local modification date.
     /// Remote planners cannot construct filesystem queries.
     #[serde(skip_deserializing)]
@@ -306,6 +311,7 @@ impl Action {
             Self::Opencode => "Open OpenCode in a new temporary folder".to_string(),
             Self::Terminal { directory } => format!("Open a terminal in {directory}"),
             Self::Folder { directory } => format!("Open folder {directory}"),
+            Self::FindNamedDownload { name } => format!("Find {name:?} in Downloads"),
             Self::FindRecentFile { extension, period } => {
                 format!("Find one {extension} file in Downloads modified {period}")
             }
@@ -412,6 +418,7 @@ impl Action {
                 }
             }
             Self::Copy { text } => crate::clipboard::validate(text)?,
+            Self::FindNamedDownload { name } => crate::recent_files::validate_download_name(name)?,
             Self::FindRecentFile { extension, period }
             | Self::OpenRecentFile { extension, period } => {
                 if !extension.eq_ignore_ascii_case("pdf") || period != "yesterday" {
@@ -608,7 +615,9 @@ impl Action {
             Self::BrowserTab { .. } => Err("Browser tab shortcuts run locally".into()),
             Self::System { .. } => Err("System controls run locally".into()),
             Self::Copy { .. } => Err("Copy runs through the clipboard helper".into()),
-            Self::FindRecentFile { .. } | Self::OpenRecentFile { .. } => {
+            Self::FindNamedDownload { .. }
+            | Self::FindRecentFile { .. }
+            | Self::OpenRecentFile { .. } => {
                 Err("Recent-file actions run through the reviewed dependency graph".into())
             }
             Self::OpenLoopback { target } => {
@@ -1175,6 +1184,7 @@ fn strip_with(utterance: &str, wake_words: &[String]) -> String {
     clean.to_string()
 }
 
+/// Strict phrase matching prevents screenshot mentions from triggering capture.
 fn screenshot_request(utterance: &str) -> Option<Action> {
     let text = utterance.trim().to_ascii_lowercase();
     let mode = match text.as_str() {

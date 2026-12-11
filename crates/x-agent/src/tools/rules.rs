@@ -7,6 +7,24 @@ use super::{
     screenshot_request, sequence, strip_wake_word, wants_opencode_terminal,
 };
 
+const DOWNLOAD_PREFIX: &str = "find downloaded file named";
+
+pub(crate) fn is_named_download_request(utterance: &str) -> bool {
+    let content = strip_wake_word(utterance);
+    let starts_request = |text: &str| {
+        let lower = sequence::imperative(text).to_ascii_lowercase();
+        lower == DOWNLOAD_PREFIX
+            || lower
+                .strip_prefix(DOWNLOAD_PREFIX)
+                .is_some_and(|rest| rest.starts_with(' '))
+    };
+    starts_request(&content)
+        || sequence::decision_steps(&content).map_or_else(
+            || content.to_ascii_lowercase().contains(DOWNLOAD_PREFIX),
+            |clauses| clauses.iter().any(|clause| starts_request(clause)),
+        )
+}
+
 fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     let lower = s.to_ascii_lowercase();
     prefixes.iter().find_map(|p| {
@@ -16,8 +34,6 @@ fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     })
 }
 
-/// Strict local phrase matching: a screenshot may contain private pixels,
-/// so a sentence merely mentioning screenshots must never trigger capture.
 fn recent_file_request(text: &str) -> Option<Action> {
     let lower = text.trim().to_ascii_lowercase();
     let action = match lower.as_str() {
@@ -42,6 +58,13 @@ fn recent_file_request(text: &str) -> Option<Action> {
 
 fn parse_one(text: &str, entries: &[apps::Entry]) -> Option<Vec<Action>> {
     let text = text.trim().trim_end_matches(['?', '.', '!', ' ']);
+    if let Some(name) = strip_prefix_ci(sequence::imperative(text), &[DOWNLOAD_PREFIX]) {
+        let name = name.strip_prefix('"')?.strip_suffix('"')?.to_owned();
+        return Action::FindNamedDownload { name }
+            .validate()
+            .ok()
+            .map(|action| vec![action]);
+    }
     if let Some(action) = recent_file_request(text) {
         return Some(vec![action]);
     }

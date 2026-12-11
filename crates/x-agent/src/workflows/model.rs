@@ -106,6 +106,11 @@ pub enum StepAction {
     RunAction {
         phrase: String,
     },
+    /// Internal read-only lookup by exact filename in the Downloads scope.
+    #[serde(skip_deserializing)]
+    FindNamedDownload {
+        name: String,
+    },
     /// Internal graph producer for one exact recent-file identity.
     #[serde(skip_deserializing)]
     FindRecentFile {
@@ -147,6 +152,7 @@ impl StepAction {
             Self::WaitForWindow { .. } => vec!["window.list"],
             Self::CloseOpenedWindow { .. } => vec!["window.close"],
             Self::TypeText { .. } => vec!["input.type"],
+            Self::FindNamedDownload { .. } => vec!["files.find_named_download"],
             Self::FindRecentFile { .. } => vec!["files.find_recent"],
             Self::OpenFoundFile { .. } => vec!["files.open_recent"],
             Self::OpenProjectTaskEndpoint { .. } => vec!["browser.open_loopback"],
@@ -186,6 +192,7 @@ impl StepAction {
             Self::TypeText { opened_by, .. } => {
                 format!("Insert text into the editor opened by {opened_by}")
             }
+            Self::FindNamedDownload { name } => format!("Find {name:?} in Downloads"),
             Self::FindRecentFile { extension, period } => {
                 format!("Find one {extension} file in Downloads modified {period}")
             }
@@ -210,7 +217,9 @@ impl StepAction {
                 "launches an app"
             }
             Self::OpenUrl { .. } => "opens a website",
-            Self::FindRecentFile { .. } => "reads bounded local file metadata in Downloads",
+            Self::FindNamedDownload { .. } | Self::FindRecentFile { .. } => {
+                "reads bounded local file metadata in Downloads"
+            }
             Self::OpenFoundFile { .. } => "opens one exact verified ordinary local file",
             Self::OpenProjectTaskEndpoint { .. } => {
                 "opens one verified X-owned local development endpoint"
@@ -442,6 +451,7 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
             }
         }
         StepAction::TypeText { text, .. } => check_text("The literal text", text),
+        StepAction::FindNamedDownload { name } => crate::recent_files::validate_download_name(name),
         StepAction::FindRecentFile { extension, period } => tools::Action::FindRecentFile {
             extension: extension.clone(),
             period: period.clone(),
@@ -544,6 +554,9 @@ mod capability_registry_tests {
             StepAction::TypeText {
                 opened_by: "editor".into(),
                 text: "hello".into(),
+            },
+            StepAction::FindNamedDownload {
+                name: "report.pdf".into(),
             },
             StepAction::FindRecentFile {
                 extension: "pdf".into(),

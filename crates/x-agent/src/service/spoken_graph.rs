@@ -125,9 +125,28 @@ fn clauses_from_actions(actions: &[Action]) -> Option<Vec<Clause>> {
 }
 
 fn recent_file_graph(action: &Action) -> Result<Option<Graph>, String> {
-    let (extension, period, open) = match action {
-        Action::FindRecentFile { extension, period } => (extension, period, false),
-        Action::OpenRecentFile { extension, period } => (extension, period, true),
+    let (find, open, name) = match action {
+        Action::FindNamedDownload { name } => (
+            StepAction::FindNamedDownload { name: name.clone() },
+            false,
+            "Find downloaded file by name",
+        ),
+        Action::FindRecentFile { extension, period }
+        | Action::OpenRecentFile { extension, period } => {
+            let open = matches!(action, Action::OpenRecentFile { .. });
+            (
+                StepAction::FindRecentFile {
+                    extension: extension.clone(),
+                    period: period.clone(),
+                },
+                open,
+                if open {
+                    "Open recent local PDF"
+                } else {
+                    "Find recent local PDF"
+                },
+            )
+        }
         _ => return Ok(None),
     };
     action.clone().validate()?;
@@ -140,12 +159,7 @@ fn recent_file_graph(action: &Action) -> Result<Option<Graph>, String> {
         required_change: None,
         required_commit: false,
         inputs: vec![],
-        job: Job::Desktop {
-            action: StepAction::FindRecentFile {
-                extension: extension.clone(),
-                period: period.clone(),
-            },
-        },
+        job: Job::Desktop { action: find },
         on_failure: OnFailure::Stop,
     }];
     if open {
@@ -166,11 +180,7 @@ fn recent_file_graph(action: &Action) -> Result<Option<Graph>, String> {
     let graph = Graph {
         version: dag::PROOF_VERSION,
         id: format!("file-{}", uuid::Uuid::new_v4().simple()),
-        name: if open {
-            "Open recent local PDF".into()
-        } else {
-            "Find recent local PDF".into()
-        },
+        name: name.into(),
         triggers: vec![],
         roadmap: None,
         nodes,

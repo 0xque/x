@@ -201,7 +201,8 @@ impl StepEd {
                 ed.kind = Kind::RunAction;
                 ed.text.text = phrase.clone();
             }
-            StepAction::FindRecentFile { .. }
+            StepAction::FindNamedDownload { .. }
+            | StepAction::FindRecentFile { .. }
             | StepAction::OpenFoundFile { .. }
             | StepAction::OpenProjectTaskEndpoint { .. } => {
                 ed.kind = Kind::InternalReadOnly;
