@@ -63,6 +63,11 @@ pub enum AgentCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Read unseen elapsed timers without interrupting an active task.
+    TimerInbox {
+        #[command(flatten)]
+        output: Output,
+    },
     /// Start listening, or stop listening and plan what was said. Default mode
     /// asks for approval; Autonomous mode can start safe Actions immediately.
     /// The transcript never pastes into the focused app.
@@ -510,6 +515,7 @@ pub(super) fn run(command: AgentCommand) -> u8 {
         AgentCommand::Notifications { mode, output } => {
             (AgentAction::Notifications { mode }, output)
         }
+        AgentCommand::TimerInbox { output } => (AgentAction::TimerInbox, output),
         AgentCommand::ClearActivity { output } => (AgentAction::ClearActivity, output),
         AgentCommand::Status { since, output } => (AgentAction::Status { since }, output),
         AgentCommand::Toggle { mode, output } => (AgentAction::Toggle { mode }, output),

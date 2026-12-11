@@ -139,7 +139,7 @@ pub struct Step {
     pub risk: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestMetadata>,
-    /// What happened, once it has: shown when a workflow step fails or cannot be verified.
+    /// Review details for a pending step, or execution details after it runs.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
     /// Typed effect evidence; legacy status remains a compatibility projection.

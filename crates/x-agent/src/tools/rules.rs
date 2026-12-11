@@ -33,6 +33,12 @@ const TIMER_START: &[&str] = &[
 ];
 const TIMER_CANCEL: &[&str] = &["cancel timer", "cancel the timer"];
 const TIMER_LIST: &[&str] = &["list timers", "show timers"];
+const TIMER_INBOX: &[&str] = &[
+    "list elapsed timers",
+    "show elapsed timers",
+    "show timer inbox",
+];
+const TIMER_SEEN: &[&str] = &["mark elapsed timers seen"];
 
 pub(crate) fn is_timer_request(utterance: &str) -> bool {
     let content = strip_wake_word(utterance);
@@ -42,6 +48,8 @@ pub(crate) fn is_timer_request(utterance: &str) -> bool {
             .iter()
             .chain(TIMER_CANCEL)
             .chain(TIMER_LIST)
+            .chain(TIMER_INBOX)
+            .chain(TIMER_SEEN)
             .any(|prefix| {
                 lower == *prefix
                     || lower.strip_prefix(prefix).is_some_and(|rest| {
@@ -70,6 +78,16 @@ fn timer_request(text: &str) -> Option<Action> {
         .any(|word| text.eq_ignore_ascii_case(word))
     {
         Command::List
+    } else if TIMER_INBOX
+        .iter()
+        .any(|word| text.eq_ignore_ascii_case(word))
+    {
+        Command::Inbox
+    } else if TIMER_SEEN
+        .iter()
+        .any(|word| text.eq_ignore_ascii_case(word))
+    {
+        Command::MarkSeen
     } else if let Some(who) = strip_prefix_ci(text, TIMER_CANCEL) {
         Command::Cancel { name: name(who) }
     } else {

@@ -1906,6 +1906,46 @@ mod tests {
         assert!(Args::try_parse_from(["hex", "agent", "talkback"]).is_err());
     }
     #[test]
+    fn timer_inbox_cli_is_a_direct_read_without_a_task_id() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            command: ControlCli,
+        }
+
+        let parsed = Args::try_parse_from(["hex", "agent", "timer-inbox", "--json"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            ControlCli::Agent {
+                command: AgentCommand::TimerInbox { .. },
+            }
+        ));
+        let wire = serde_json::to_value(AgentAction::TimerInbox).unwrap();
+        assert_eq!(wire, serde_json::json!({"action": "timer-inbox"}));
+    }
+
+    #[test]
+    fn timer_inbox_cli_status_shows_names_only_for_the_pending_review() {
+        let mut snapshot = serde_json::json!({
+            "unseen_timer_notices": 2,
+            "task": {"id": 4, "steps": [{
+                "status": "pending",
+                "request": {"capability": "timer.mark_seen"},
+                "title": "Mark 2 elapsed timer notices seen",
+                "detail": "fixture tea\nfixture bread"
+            }]}
+        });
+        let review = human::human_agent(&snapshot);
+        assert!(review.contains("Unseen elapsed timers (2)"));
+        assert!(review.contains("hex agent timer-inbox"));
+        assert!(review.contains("    fixture tea\n    fixture bread\n"));
+        snapshot["task"]["steps"][0]["status"] = serde_json::json!("done");
+        assert!(!human::human_agent(&snapshot).contains("fixture tea"));
+    }
+
+    #[test]
     fn github_ci_cli_requires_exact_account_and_head() {
         use clap::Parser;
 

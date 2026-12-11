@@ -123,7 +123,9 @@ pub(super) fn watch(service: &Service) {
                     if enabled && count > 0 {
                         toast(
                             "X timer",
-                            &format!("{count} local timer(s) elapsed. List timers in X to review."),
+                            &format!(
+                                "{count} local timer(s) elapsed. List elapsed timers in X to review."
+                            ),
                         );
                     }
                 }

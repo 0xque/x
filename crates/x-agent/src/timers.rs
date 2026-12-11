@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::cancellation::Cancellation;
 
+const FORMAT_VERSION: u8 = 2;
 const MAX_RECORDS: usize = 64;
 const MAX_RUNNING: usize = 32;
 const MAX_BYTES: u64 = 64 * 1024;
@@ -24,6 +25,8 @@ const LOCK: &str = "timers.lock";
 pub enum Command {
     Start { name: String, seconds: u32 },
     List,
+    Inbox,
+    MarkSeen,
     Cancel { name: String },
 }
 
@@ -37,7 +40,7 @@ impl Command {
                 }
             }
             Self::Cancel { name } => validate_name(name)?,
-            Self::List => (),
+            Self::List | Self::Inbox | Self::MarkSeen => (),
         }
         Ok(())
     }
@@ -48,6 +51,8 @@ impl Command {
                 format!("Start timer {name:?} for {}", duration(*seconds as u64))
             }
             Self::List => "List timers".into(),
+            Self::Inbox => "List elapsed timers".into(),
+            Self::MarkSeen => "Mark elapsed timers seen".into(),
             Self::Cancel { name } => format!("Cancel timer {name:?}"),
         }
     }
@@ -83,6 +88,13 @@ enum State {
     Running,
     Due,
     Reported,
+    Seen,
+}
+
+impl State {
+    fn unseen(self) -> bool {
+        matches!(self, Self::Due | Self::Reported)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -104,7 +116,7 @@ struct Data {
 impl Data {
     fn empty() -> Self {
         Self {
-            version: 1,
+            version: FORMAT_VERSION,
             timers: Vec::new(),
         }
     }
@@ -116,6 +128,13 @@ impl Data {
             }
         }
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct Receipt {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) deadline_ms: u64,
 }
 
 #[derive(Clone)]
@@ -173,8 +192,10 @@ impl Store {
                 let index = data
                     .timers
                     .iter()
-                    .position(|timer| timer.state == State::Reported)
-                    .ok_or("Too many unreported timers; wait for the local timer watcher")?;
+                    .position(|timer| timer.state == State::Seen)
+                    .ok_or(
+                        "Timer storage is full. Review and mark elapsed timers seen to make room.",
+                    )?;
                 data.timers.remove(index);
             }
             let deadline_ms = now
@@ -217,6 +238,8 @@ impl Store {
                 if timer.state == State::Running {
                     let seconds = (timer.deadline_ms - now).div_ceil(1000);
                     format!("{} · {} left", timer.name, duration(seconds))
+                } else if timer.state == State::Seen {
+                    format!("{} · elapsed, seen", timer.name)
                 } else {
                     format!("{} · elapsed", timer.name)
                 }
@@ -225,8 +248,54 @@ impl Store {
             .join("\n"))
     }
 
-    /// Persist expiry before returning a content-free notice count. Once reported a
-    /// timer remains elapsed even if the wall clock moves back or X restarts.
+    pub(crate) fn inbox(&self, now: u64) -> Result<Vec<Receipt>, String> {
+        let mut data = self.read()?;
+        data.mark_due(now);
+        let mut receipts: Vec<_> = data
+            .timers
+            .into_iter()
+            .filter(|timer| timer.state.unseen())
+            .map(|timer| Receipt {
+                id: timer.id,
+                name: timer.name,
+                deadline_ms: timer.deadline_ms,
+            })
+            .collect();
+        receipts.sort_by_key(|receipt| std::cmp::Reverse(receipt.deadline_ms));
+        Ok(receipts)
+    }
+
+    pub(crate) fn mark_seen(
+        &self,
+        receipts: &[Receipt],
+        stop: &Cancellation,
+    ) -> Result<(), String> {
+        self.update(stop, |data, _| {
+            if receipts.is_empty()
+                || receipts.iter().any(|receipt| {
+                    !data.timers.iter().any(|timer| {
+                        timer.id == receipt.id
+                            && timer.name == receipt.name
+                            && timer.deadline_ms == receipt.deadline_ms
+                            && timer.state.unseen()
+                    })
+                })
+            {
+                return Err(
+                    "The reviewed timer inbox changed. Review the current inbox again.".into(),
+                );
+            }
+            for timer in &mut data.timers {
+                if receipts.iter().any(|receipt| receipt.id == timer.id) {
+                    timer.state = State::Seen;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Persist expiry before returning a content-free notice count. A desktop
+    /// notice is distinct from the owner's explicit inbox acknowledgement.
     pub(crate) fn take_due(&self) -> Result<usize, String> {
         let now = now_ms()?;
         if !self.read()?.timers.iter().any(|timer| {
@@ -235,14 +304,14 @@ impl Store {
             return Ok(0);
         }
         self.update(&Cancellation::default(), |data, _| {
-            let mut count = 0;
+            let mut newly_elapsed = 0;
             for timer in &mut data.timers {
                 if timer.state == State::Due {
                     timer.state = State::Reported;
-                    count += 1;
+                    newly_elapsed += 1;
                 }
             }
-            Ok(count)
+            Ok(newly_elapsed)
         })
     }
 
@@ -265,12 +334,13 @@ impl Store {
         let state: Data = serde_json::from_slice(&data).map_err(|_| "Cannot decode timer state")?;
         let mut ids = HashSet::new();
         let mut running = HashSet::new();
-        if state.version != 1 || state.timers.len() > MAX_RECORDS {
+        if !matches!(state.version, 1 | FORMAT_VERSION) || state.timers.len() > MAX_RECORDS {
             return Err("Unsupported timer state".into());
         }
         for timer in &state.timers {
             validate_name(&timer.name)?;
-            if timer.id.is_nil()
+            if state.version == 1 && timer.state == State::Seen
+                || timer.id.is_nil()
                 || timer.deadline_ms == 0
                 || !ids.insert(timer.id)
                 || timer.state == State::Running && !running.insert(timer.name.to_lowercase())
@@ -347,6 +417,7 @@ impl Store {
             let value = edit(&mut data, now)?;
             stop.check()?;
             if data != before {
+                data.version = FORMAT_VERSION;
                 self.write(&data, stop)?;
                 if self.read()? != data {
                     return Err("Could not verify the saved timer state".into());
@@ -418,6 +489,20 @@ fn open_file(path: &Path, create: bool) -> io::Result<File> {
     Ok(file)
 }
 
+pub(crate) fn format_inbox(receipts: &[Receipt], now: u64) -> String {
+    if receipts.is_empty() {
+        return "No unseen elapsed timers".into();
+    }
+    receipts
+        .iter()
+        .map(|receipt| {
+            let elapsed = now.saturating_sub(receipt.deadline_ms) / 1000;
+            format!("{} · elapsed {} ago", receipt.name, duration(elapsed))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     if minutes == 0 {
@@ -430,6 +515,45 @@ fn duration(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_reported_records_are_unseen_and_only_seen_history_can_make_room() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("timers"));
+        let stop = Cancellation::default();
+        store.start("seed", 600, &stop).unwrap();
+        let now = now_ms().unwrap();
+        let legacy = Data {
+            version: 1,
+            timers: (0..MAX_RECORDS)
+                .map(|index| Timer {
+                    id: Uuid::new_v4(),
+                    name: format!("notice {index}"),
+                    deadline_ms: now - 1,
+                    state: State::Reported,
+                })
+                .collect(),
+        };
+        store.write(&legacy, &stop).unwrap();
+        let receipts = store.inbox(now).unwrap();
+        assert_eq!(receipts.len(), MAX_RECORDS);
+        assert_eq!(store.read().unwrap().version, 1);
+        assert!(
+            store
+                .start("new", 60, &stop)
+                .unwrap_err()
+                .contains("storage is full")
+        );
+        assert_eq!(store.inbox(now).unwrap().len(), MAX_RECORDS);
+        store.mark_seen(&receipts[..1], &stop).unwrap();
+        assert_eq!(store.read().unwrap().version, FORMAT_VERSION);
+        assert!(store.mark_seen(&receipts, &stop).is_err());
+        let remaining = store.inbox(now).unwrap();
+        assert_eq!(remaining.len(), MAX_RECORDS - 1);
+        store.start("new", 60, &stop).unwrap();
+        assert_eq!(store.inbox(now).unwrap().len(), MAX_RECORDS - 1);
+        assert!(store.list(now).unwrap().contains("new"));
+    }
 
     #[test]
     fn stop_and_a_contended_lock_preserve_the_existing_timer() {

@@ -310,8 +310,15 @@ removes the exact timer you reviewed. The timer list shows remaining time
 or elapsed status. While X is running, elapsed timers appear in activity.
 Linux can also show a name-free popup when task notifications are enabled.
 With X enabled, the app resumes its timer watcher on startup. An overdue
-timer is recorded once and remains visible in the timer list. Deadlines
-follow the system clock.
+timer is recorded once. Deadlines follow the system clock.
+
+Say “list elapsed timers” in Actions mode and approve to read the timer
+inbox. `hex agent timer-inbox` reads the same inbox while another X task
+is active. `hex agent status` shows the number of unseen receipts. Reading
+the inbox leaves receipts unseen. To acknowledge them, say “mark elapsed
+timers seen” and approve the reviewed batch. Timers that elapse after review
+stay unseen. Seen receipts remain visible in recent history until the
+bounded store needs room. Timer names appear only in X and its local CLI.
 
 ### Register a project
 

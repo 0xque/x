@@ -87,6 +87,7 @@ jobs:
         run: bash scripts/smoke-x/x11-ci.sh
       # Clock-based desktop controls live in the Hex binary, not x-agent.
       - run: cargo test --locked --bin hex audio::clock_deadline::tests
+      - run: cargo test --locked --bin hex timer_inbox_cli
 
   macos:
     name: macOS

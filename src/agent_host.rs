@@ -669,8 +669,15 @@ pub(crate) fn doctor_report(source: x_agent::wm::ProbeSource) -> ControlReply {
 }
 
 fn snapshot(since: u64) -> ControlReply {
-    match serde_json::to_value(service().snapshot(since)) {
-        Ok(snapshot) => ControlReply::Agent { snapshot },
+    let svc = service();
+    match serde_json::to_value(svc.snapshot(since)) {
+        Ok(mut snapshot) => {
+            if let (Some(object), Ok(unseen)) = (snapshot.as_object_mut(), svc.unseen_timer_count())
+            {
+                object.insert("unseen_timer_notices".into(), serde_json::json!(unseen));
+            }
+            ControlReply::Agent { snapshot }
+        }
         Err(error) => ControlReply::error("failed", format!("couldn't read X's state: {error}")),
     }
 }
@@ -692,6 +699,10 @@ pub fn handle(action: AgentAction) -> ControlReply {
     match action {
         AgentAction::Status { since } => snapshot(since),
         AgentAction::Notifications { mode } => notifications::configure(&mode, svc),
+        AgentAction::TimerInbox => match svc.timer_inbox() {
+            Ok(message) => ControlReply::done(message),
+            Err(error) => ControlReply::error("failed", error),
+        },
         AgentAction::ClearActivity => ControlReply::done(format!(
             "Cleared {} finished in-memory task(s). Active work and recovery evidence remain available.",
             svc.clear_completed_activity()

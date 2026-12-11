@@ -513,16 +513,11 @@ impl Service {
                 .into_iter()
                 .map(|action| {
                     let action = action.validate()?;
-                    let timer_target = if let Action::Timer { command } = &action {
+                    let timer_review = if let Action::Timer { command } = &action {
                         if options.origin != Origin::Rules {
                             return Err("Timer actions must come from a direct local command".into());
                         }
-                        let store = self.timer_store()?;
-                        if let crate::timers::Command::Cancel { name } = command {
-                            Some(store.running_id(name, crate::timers::now_ms()?)?)
-                        } else {
-                            None
-                        }
+                        self.prepare_timer(command)?
                     } else {
                         None
                     };
@@ -580,7 +575,7 @@ impl Service {
                         || matches!(action, Action::Computer { .. });
                     changed_focus |= unobserved_window
                         || matches!(action, Action::BrowserTab { .. });
-                    Ok((action, target, timer_target))
+                    Ok((action, target, timer_review))
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -602,7 +597,7 @@ impl Service {
                 let actions: Vec<_> = prepared
                     .into_iter()
                     .enumerate()
-                    .map(|(step, (action, target, timer_target))| {
+                    .map(|(step, (action, target, timer_review))| {
                         let mut request = ActionRequest::new(
                             ActionId { task: id, step },
                             options.origin,
@@ -610,7 +605,7 @@ impl Service {
                             action,
                             target,
                         );
-                        request.timer_target = timer_target;
+                        request.timer_review = timer_review;
                         request
                     })
                     .collect();
@@ -621,7 +616,7 @@ impl Service {
                         status: "pending".into(),
                         risk: action_risk_label(&request.action).into(),
                         request: Some(request.metadata.clone()),
-                        detail: String::new(),
+                        detail: request.review_detail(),
                         execution: None,
                     })
                     .collect();
