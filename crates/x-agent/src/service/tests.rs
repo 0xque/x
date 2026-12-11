@@ -5093,6 +5093,7 @@ fn spoken_developer_journey_with_ci(
                 state: CiState::Pending,
                 total: 1,
                 passing: 0,
+                skipped_or_neutral: 0,
                 failing: 0,
                 pending: 1,
                 unknown: 0,
