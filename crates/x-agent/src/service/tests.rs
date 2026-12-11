@@ -4322,7 +4322,7 @@ fn spoken_recent_pdf_request_runs_as_reviewed_file_dependency_without_reading_co
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and_stops_owned_process()
  {
@@ -4342,7 +4342,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
             &project.id.to_string(),
             "dev",
             "Development server",
-            crate::project_processes::test_sleep_argv(),
+            crate::project_processes::test_server_argv(port),
             Some(&format!("http://127.0.0.1:{port}/")),
         )
         .unwrap();
@@ -4393,7 +4393,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
     assert!(foreground.launched.lock().unwrap().is_empty());
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() {
     use crate::project_tasks::Registry as ProjectTaskRegistry;
@@ -4413,7 +4413,7 @@ fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() 
             &project.id.to_string(),
             "dev",
             "Development server",
-            crate::project_processes::test_sleep_argv(),
+            crate::project_processes::test_server_argv(port),
             Some(&readiness),
         )
         .unwrap();

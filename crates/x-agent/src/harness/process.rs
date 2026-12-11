@@ -39,6 +39,27 @@ use unix_group::ChildGuard;
 #[cfg(windows)]
 use windows::ChildGuard;
 
+/// Long-lived, locally approved project process. Reuse the coding harness's
+/// unreaped-leader guard so an early exit cannot abandon descendants or signal
+/// a recycled process group. Dropping the guard completes owned group cleanup.
+#[cfg(target_os = "linux")]
+pub(crate) struct ProjectGroup(ChildGuard);
+
+#[cfg(target_os = "linux")]
+impl ProjectGroup {
+    pub(crate) fn spawn(command: &mut Command, stop: &Cancellation) -> Result<Self, String> {
+        ChildGuard::spawn(command, stop, Arc::new(|_| {})).map(Self)
+    }
+
+    pub(crate) fn pid(&mut self) -> u32 {
+        self.0.child_mut().id()
+    }
+
+    pub(crate) fn exited(&mut self) -> Result<bool, String> {
+        self.0.observe_exit().map_err(|error| error.to_string())
+    }
+}
+
 struct Finished {
     exit_code: Option<i32>,
     termination: Option<TerminationEvidence>,

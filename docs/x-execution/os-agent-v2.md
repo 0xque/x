@@ -196,8 +196,8 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-010 | Dependency-aware spoken desktop DAG | Implemented on stacked branch; publication evidence recorded after gates | service/spoken_graph.rs, existing graph scheduler, desktop_exec::Target::FromNode | Deterministic + Decider graph compilation, exact launch-output binding, ambiguous-launch failure propagation, no foreground fallback | First dependency slice covers launch/focus/move, numbered workspaces and ordered registered browser/system steps; project/task/files/conditions continue in later slices |
 | V2-011 | Scoped recent-file dependency | Implemented on next stacked branch; publication evidence recorded after gates | recent_files.rs, files.find_recent, files.open_recent, graph-only FindRecentFile/OpenFoundFile, exact FileKey binding | Exact parser + remote-planner denial, ambiguity/symlink/executable/stale-file regressions, service voice journey, full core/native gates | “Downloaded yesterday” currently means exactly one ordinary PDF below Downloads whose filesystem modification date is yesterday in the machine local timezone; contents are never read and browser download provenance is not claimed |
 | V2-012 | Owner-configured project task registry | Implemented on next stacked branch; execution intentionally not yet enabled | project_tasks.rs, registered project stable IDs, argv-only task presets, loopback readiness, owner task CLI controls | Registry persistence/security tests plus native CLI parser and full core/native gates | Task definitions reject shells, executable paths and non-loopback readiness; Decider/model cannot author argv. Supervised process execution is the next slice |
-| V2-013 | Supervised configured project task execution | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | project_processes.rs, DAG ProjectTask job, project_task_exec.rs, dedicated queue/start grants, project resource serialization | Real loopback server readiness, metadata/executable revalidation, cancellation-during-readiness process-group reap, service start/stop voice journey, scheduler serialization | Unix process-group ownership in this slice; Windows execution is explicitly unavailable rather than detached/unsafe. |
-| V2-014 | Verified project readiness → browser handoff | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | internal browser.open_loopback, graph-only OpenProjectTaskEndpoint, shared typed Started output, exact live-process recheck | Real start→ready→browser service journey, stale/foreign output refusal, strict loopback parser and remote-planner construction denial | Only explicit HTTP 127.0.0.1/::1 endpoints with ports; public URL policy remains unchanged; browser rendering is not claimed |
+| V2-013 | Supervised configured project task execution | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | project_processes.rs, DAG ProjectTask job, project_task_exec.rs, dedicated queue/start grants, project resource serialization | Real loopback server readiness, metadata/executable revalidation, cancellation-during-readiness process-group reap, service start/stop voice journey, scheduler serialization | Linux-only kernel TCP peer ownership and shared unreaped-leader process-group cleanup; other platforms are unavailable until equivalent proof exists. |
+| V2-014 | Verified project readiness → browser handoff | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | internal browser.open_loopback, graph-only OpenProjectTaskEndpoint, shared typed Started output, exact live-process recheck | Real start→ready→browser service journey, stale/foreign output refusal, per-instance identity, fresh kernel TCP peer and HTTP proof at dispatch, strict loopback parser and remote-planner construction denial | Only explicit HTTP 127.0.0.1/::1 endpoints with ports; public URL policy remains unchanged; browser rendering is not claimed |
 
 ## Reproducible checks and evidence
 
@@ -276,6 +276,42 @@ CPU/RAM/GPU usage and transcription benchmarks remain unverified. Generic
 foreground Type still targets current focus rather than an exact reviewed
 field; this milestone's target binding applies only to native Window actions.
 
+### Merged foundation stack (2026-12-11)
+
+The owner authorized merge of the X OS-agent implementation. The first five
+PRs were merged sequentially with ordinary merge commits and exact-head checks.
+Before retargeting each next stacked PR to main, the current main tree was
+confirmed identical to its previously tested parent tree. After each merge,
+the resulting tree was confirmed identical to the tested PR head.
+
+| PR | Tested implementation head | Main merge commit |
+|---|---|---|
+| [#250](https://github.com/0xque/x/pull/250) | bae96dd16125880b8902bc5aba3456cb166c3aba | 023fa02f31e63470d9239cf58f868548c20012d4 |
+| [#251](https://github.com/0xque/x/pull/251) | f55f5e7015f3721899e5aa2ef2180969823c13b5 | b1142dc5d9b9f3c7addf5386a88f22ebf5fadb02 |
+| [#252](https://github.com/0xque/x/pull/252) | 78e622b5299ae90847c512d505557e4e0bfb0505 | 9543652482b31ad6a0510f907061b6a03621cefd |
+| [#253](https://github.com/0xque/x/pull/253) | 1bd6b04213dc0804858cdedd9104f844a4c053be | 594f7165bddf1cb38127a6e3066716e00997ffa3 |
+| [#254](https://github.com/0xque/x/pull/254) | 6d12ed6ff69ed3bed584b9fac5ead8f370a70abe | 29e74a64c40f9bac9979334caab21556f1496172 |
+
+Hosted Compile and macOS arm64 preview validation passed for all five
+implementation heads. Preview publication was skipped by workflow policy.
+Automated review did not provide substantive review findings (Copilot quota
+and skipped CodeRabbit review); no review was fabricated or dismissed. No
+branch protections were bypassed. No release is claimed.
+
+### Project readiness ownership hardening (PR #255)
+
+The original HTTP-only readiness proof was insufficient: a preexisting or
+racing local listener could answer the probe while the task's process was alive.
+The hardened implementation refuses occupied readiness ports, binds the
+accepted reverse TCP tuple/socket inode to a descriptor in the owned Linux
+process group before sending HTTP, requires a valid bounded status line and
+rechecks the fresh proof under the desktop input lease. Per-start ownership
+generation prevents old output from matching a recycled PID. The shared
+harness guard retains the unreaped process leader through native group cleanup.
+Actual server and foreign socket fixtures exercise the kernel proof. macOS and
+Windows task-process execution are explicitly unavailable until native peer
+ownership is implemented. Process groups are not a security sandbox.
+
 ## Remaining roadmap and completion gates
 
 | Milestone | Deliverable and acceptance gate |
@@ -285,7 +321,7 @@ field; this milestone's target binding applies only to native Window actions.
 | 3. Dependency-aware spoken plans | Launch→verified exact window→focus/move is published in PR #252, recent-file→exact FileKey→open in #253, and configured project task metadata in #254. The current stack implements reviewed project→configured task→verified loopback readiness→browser handoff. Remaining gate in this milestone is bounded conditions and broader typed dependency shapes |
 | 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
 | 5. Context, files and browser | First scoped file reference is implemented: one Downloads PDF by local modification date, exact identity recheck, no content read, symlink/executable/ambiguity refusal. Remaining: broader scoped paths, reviewed file-change previews, richer recent references, accessible browser state and stale-field protection |
-| 6. Developer and GitHub workflow | Owner-configured project tasks now have supervised Unix process-group execution, exact executable/task/project revalidation, verified loopback readiness, typed browser handoff, X-owned Stop and project-wide scheduler serialization. Remaining: isolated OpenCode work, verified tests/diffs, reviewed commits/push/PR creation and CI inspection; real authorized fixture repository journey |
+| 6. Developer and GitHub workflow | Owner-configured project tasks now have supervised Linux process-group execution, exact executable/task/project revalidation, verified loopback readiness, typed browser handoff, X-owned Stop and project-wide scheduler serialization. Remaining: isolated OpenCode work, verified tests/diffs, reviewed commits/push/PR creation and CI inspection; real authorized fixture repository journey |
 | 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |
 | 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
 | 9. Silent native interface | Talkback retired in milestone 2 stack; remaining work is default audio review, compact progress/approval/error surfaces, richer catalog/workflow/integration settings, keyboard/reduced-motion/accessibility and native goldens |

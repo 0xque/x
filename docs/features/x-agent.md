@@ -353,35 +353,39 @@ metadata, argv boundaries, configured loopback readiness and a metadata identity
 for the resolved executable. Immediately before dispatch X re-resolves the
 project, task and executable and refuses any change.
 
-On Unix, X starts the task directly with Command argv in the exact project root,
-without a shell, in a new process group. stdin/stdout/stderr are detached to
-null; no command output is promoted to evidence. Readiness is polled for at most
-20 seconds using a bounded HTTP request to the configured loopback endpoint.
-Only HTTP 200-399 marks the DAG node Verified. Early process exit, timeout,
-cancellation or malformed readiness kills the owned process group and waits for
-it to exit.
+On Linux, X starts the task directly with Command argv in the exact project
+root, without a shell, using the existing harness process-group guard. The
+guard retains the unreaped leader until native process-group closure has been
+confirmed. stdin/stdout/stderr are detached to null; no output is promoted to
+evidence. The readiness address must be free before launch. Within the bounded
+20-second readiness wait, X matches the accepted TCP connection's reverse
+tuple and socket inode in the Linux kernel tables to a file descriptor held by
+the owned process group. Only then does it send a bounded HTTP request; a
+valid HTTP 200-399 status marks the node Verified. The probe never follows
+redirects. An unrelated local listener, missing ownership proof, early exit,
+timeout or cancellation fails closed and cleans up the owned group.
 
 A ready server remains owned by the service after its DAG node completes.
-"stop project Demo task dev" resolves the same registered project/task key and
-can stop only that X-owned process. Service shutdown also reaps all remaining
-owned project processes. Configured project tasks share the scheduler's project
-resource with coding/test writers, so they cannot race project-wide mutation.
+"stop project Demo task dev" resolves the same registered project/task key
+and can stop only that X-owned process group. X uses the shared unreaped-leader
+guard for Stop, failures and service teardown. Configured task starts share the
+scheduler's project resource with coding/test writers. The process group is not
+a security sandbox and cannot contain deliberately escaped sessions or delegates.
 
-This slice uses Unix process-group ownership. Windows start is explicitly
-unavailable rather than falling back to a detached process with weaker Stop
-semantics.
+Verified task-process start and loopback handoff are Linux-only until other
+platforms have an equivalent native TCP peer-ownership backend. Task metadata
+can still be configured on supported platforms; no HTTP-only fallback is used.
 
-An explicit local instruction such as "start development server for project Demo
-and open it" extends the reviewed graph with a second desktop node. The
-ProjectTask node publishes a typed Started proof containing the registered
-project/task identity, configured loopback readiness URL and owned PID only
-after the readiness probe succeeds. The browser node has a verified dependency
-edge to that producer. Immediately before dispatch it checks that the same PID
-is still owned by X under the same project/task key and that the endpoint is
-still explicit HTTP loopback. Only then does X construct the internal-only
-browser.open_loopback action. Public browser.open_url remains public-HTTPS-only,
-and remote planner JSON cannot construct the loopback action. Browser dispatch
-is reported as launched/unverified; X does not claim the page rendered.
+"start development server for project Demo and open it" adds a dependent
+desktop node. The producer publishes a typed Started proof containing the
+registered project/task identity, readiness URL, PID and unique ownership
+generation. Under the desktop input lease and the live process record, the
+consumer rechecks the exact generation, group socket ownership and HTTP
+readiness before the browser dispatch. Only the internal browser.open_loopback
+action may use this explicit HTTP loopback URL; remote planner JSON cannot
+construct it and public browser.open_url remains public-HTTPS-only. The
+browser step is launched/unverified: the subsequent browser connection and page
+rendering are not claimed.
 
 ### Owner-approved isolated project tests
 
