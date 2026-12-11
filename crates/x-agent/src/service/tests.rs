@@ -4933,10 +4933,83 @@ fn wait_for_developer_review(service: &Service, first: u64) -> Task {
 
 #[test]
 fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approval() {
+    spoken_developer_journey_with_ci(CiFixture::Pending, "done", "Hosted CI: pending");
+}
+
+#[test]
+fn spoken_developer_journey_preserves_the_pr_if_ci_readback_fails() {
+    spoken_developer_journey_with_ci(
+        CiFixture::ChangedHead,
+        "failed",
+        "Hosted CI could not be verified. The pull request head changed",
+    );
+}
+
+#[test]
+fn spoken_developer_journey_stop_during_ci_preserves_the_pr() {
+    spoken_developer_journey_with_ci(
+        CiFixture::Stopped,
+        "cancelled",
+        "Hosted CI inspection was stopped.",
+    );
+}
+
+#[derive(Clone, Copy)]
+enum CiFixture {
+    Pending,
+    ChangedHead,
+    Stopped,
+}
+
+fn spoken_developer_journey_with_ci(
+    outcome: CiFixture,
+    expected_status: &str,
+    expected_summary: &str,
+) {
+    use crate::github_read::{CiState, CiSummary};
+
     let (mut service, directory, repo, project, _) = publishable_artifact_fixture();
     let _registry = configure_developer_fixture(directory.path(), &project);
     let publisher = Arc::new(FakeGithubPublisher::default());
     service.set_github_publisher(publisher.clone());
+    let ci_calls = Arc::new(Mutex::new(Vec::new()));
+    service.github_ci_reader = Arc::new({
+        let publisher = publisher.clone();
+        let ci_calls = ci_calls.clone();
+        move |pr, stop| {
+            assert_eq!(publisher.calls.lock().unwrap().len(), 1);
+            ci_calls.lock().unwrap().push(pr.clone());
+            match outcome {
+                CiFixture::Pending => {}
+                CiFixture::ChangedHead => {
+                    return Err(
+                        "The pull request head changed; inspect the new exact commit instead"
+                            .into(),
+                    );
+                }
+                CiFixture::Stopped => {
+                    stop.request();
+                    return Err("Stopped the owned desktop helper".into());
+                }
+            }
+            Ok(CiSummary {
+                repository: pr.repository.clone(),
+                number: pr.number,
+                url: pr.url.clone(),
+                head_commit: pr.commit.clone(),
+                state: CiState::Pending,
+                total: 1,
+                passing: 0,
+                failing: 0,
+                pending: 1,
+                unknown: 0,
+                checks_truncated: false,
+                observed_at: 1,
+                read_only: true,
+                note: "fixture",
+            })
+        }
+    });
     let before = std::fs::read(repo.join("src/lib.rs")).unwrap();
     let primary = std::process::Command::new("git")
         .current_dir(&repo)
@@ -4946,7 +5019,7 @@ fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approv
         .stdout;
     let request = "Friday, fix failing tests in Project and make a PR";
     assert!(!service.needs_model(request));
-    let first = service.plan(request, Mode::Actions).unwrap();
+    let first = service.plan_spoken(request, Mode::Actions).unwrap();
     assert_eq!(first.phase, Phase::AwaitingApproval);
     assert!(
         first
@@ -4968,6 +5041,7 @@ fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approv
     let review = wait_for_developer_review(&service, first.id);
     assert!(review.text.contains("owner/repo"));
     assert!(review.steps[0].detail.contains("review-worktree"));
+    assert_eq!(review.steps[1].title, "Inspect CI for the published commit");
     assert!(
         review
             .changed_files
@@ -4981,6 +5055,7 @@ fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approv
     service.approve_if_automatic(review.id).unwrap();
     assert_eq!(service.snapshot(0).phase, Phase::AwaitingApproval);
     assert!(publisher.calls.lock().unwrap().is_empty());
+    assert!(ci_calls.lock().unwrap().is_empty());
 
     let claims = service.coding_claims_summary().unwrap();
     let tested = claims["jobs"]
@@ -4996,17 +5071,22 @@ fn spoken_developer_journey_tests_real_artifact_then_requires_separate_pr_approv
     service.approve(review.id).unwrap();
     let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
     assert_eq!(done.phase, Phase::Completed, "{:?}", done.task);
-    assert!(
-        done.task
-            .unwrap()
-            .summary
-            .unwrap()
-            .contains("https://github.com/owner/repo/pull/77")
-    );
+    let done = done.task.unwrap();
+    assert_eq!(done.steps[0].status, "done");
+    assert_eq!(done.steps[1].status, expected_status);
+    let summary = done.summary.unwrap();
+    assert!(summary.contains("https://github.com/owner/repo/pull/77"));
+    assert!(summary.contains(expected_summary), "{summary}");
     let calls = publisher.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].2.commit, commit);
     assert_eq!(calls[0].2.base, "main");
+    let ci_calls = ci_calls.lock().unwrap();
+    assert_eq!(ci_calls.len(), 1);
+    assert_eq!(ci_calls[0].number, 77);
+    assert_eq!(ci_calls[0].repository, calls[0].2.repository);
+    assert_eq!(ci_calls[0].account, calls[0].2.account);
+    assert_eq!(ci_calls[0].commit, commit);
     assert_eq!(std::fs::read(repo.join("src/lib.rs")).unwrap(), before);
     assert_eq!(
         std::process::Command::new("git")

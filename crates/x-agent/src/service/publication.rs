@@ -67,12 +67,14 @@ struct PreparedReview {
 impl PreparedReview {
     fn install(self, state: &mut State) -> Task {
         state.serial += 1;
-        let mut plan = task(
-            state.serial,
-            &self.description,
-            vec![self.reviewed_step],
-            None,
-        );
+        let mut steps = vec![self.reviewed_step];
+        if self.pending.developer_config.is_some() {
+            steps.push(step(
+                "Inspect CI for the published commit",
+                "read-only GitHub check metadata for the verified pull request and exact commit",
+            ));
+        }
+        let mut plan = task(state.serial, &self.description, steps, None);
         plan.changed_files = Some(self.changed_files);
         plan.phase = Phase::AwaitingApproval;
         if self.pending.developer_config.is_some() {
@@ -374,10 +376,16 @@ impl Service {
         match result {
             Ok(published) => {
                 self.set_step(0, "done");
+                let ci = if pending.developer_config.is_some() {
+                    self.read_published_ci(&published, stop)
+                } else {
+                    String::new()
+                };
                 self.finish_published(format!(
-                    "Created pull request {} for exact commit {}. No merge performed.{}",
+                    "Created pull request {} for exact commit {}. No merge performed.{}{}",
                     published.url,
                     published.commit,
+                    ci,
                     if stop.requested() {
                         " Stop was requested after dispatch; the observed PR already exists."
                     } else {
@@ -401,6 +409,32 @@ impl Service {
                     pending.spec.repository, pending.spec.branch, pending.spec.commit
                 ));
                 self.finish(Phase::Failed, Some(error), summary, None);
+            }
+        }
+    }
+
+    fn read_published_ci(&self, published: &Published, stop: &Cancellation) -> String {
+        if stop.requested() {
+            self.set_step(1, "cancelled");
+            return " Hosted CI inspection was skipped after Stop.".into();
+        }
+        self.set_step(1, "running");
+        match (self.github_ci_reader)(published, stop) {
+            Ok(ci) => {
+                self.set_step(1, "done");
+                format!(
+                    " Hosted CI: {} ({} checks reported).",
+                    ci.state.label(),
+                    ci.total
+                )
+            }
+            Err(_) if stop.requested() => {
+                self.set_step(1, "cancelled");
+                " Hosted CI inspection was stopped.".into()
+            }
+            Err(error) => {
+                self.set_step(1, "failed");
+                format!(" Hosted CI could not be verified. {error}")
             }
         }
     }

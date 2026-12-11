@@ -7,6 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::cancellation::Cancellation;
+use crate::github_publish::Published;
+
 const LIMIT: Duration = Duration::from_secs(5);
 const MAX_CHECKS: usize = 100;
 const MAX_FILES: usize = 50;
@@ -55,6 +58,18 @@ pub enum CiState {
     Pending,
     Incomplete,
     NoChecks,
+}
+
+impl CiState {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Passing => "passing",
+            Self::Failing => "failing",
+            Self::Pending => "pending",
+            Self::Incomplete => "incomplete",
+            Self::NoChecks => "no checks reported",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -108,6 +123,15 @@ struct Pull {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CiPull {
+    number: u32,
+    url: String,
+    head_ref_oid: String,
+    status_check_rollup: Vec<Value>,
+}
+
+#[derive(Deserialize)]
 struct MergeCommit {
     oid: String,
 }
@@ -147,9 +171,11 @@ trait Reader {
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String>;
 }
 
-struct Gh;
+struct Gh<'a> {
+    stop: Option<&'a Cancellation>,
+}
 
-impl Reader for Gh {
+impl Reader for Gh<'_> {
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let mut command = Command::new("gh");
         command
@@ -165,7 +191,7 @@ impl Reader for Gh {
             .env_remove("GH_REPO");
         // Use the person's installed CLI and its existing credential storage.
         // Never read a token, run a login flow, or echo process stderr.
-        let (ok, output) = crate::desktop::capture(&mut command, LIMIT)
+        let (ok, output) = crate::desktop::capture_scoped(&mut command, LIMIT, self.stop)
             .map_err(|_| "GitHub CLI is missing, timed out, or returned oversized output")?;
         if !ok {
             return Err(
@@ -217,7 +243,7 @@ fn check(value: &Value) -> Check {
 }
 
 pub fn inspect(repository: &str, number: u32, expected_account: &str) -> Result<Report, String> {
-    inspect_with(repository, number, expected_account, &Gh)
+    inspect_with(repository, number, expected_account, &Gh { stop: None })
 }
 
 pub fn inspect_ci(
@@ -226,23 +252,64 @@ pub fn inspect_ci(
     expected_account: &str,
     expected_head: &str,
 ) -> Result<CiSummary, String> {
-    let report = inspect(repository, number, expected_account)?;
-    summarize_ci(report, expected_head)
+    inspect_ci_with(
+        repository,
+        number,
+        expected_account,
+        expected_head,
+        &Gh { stop: None },
+    )
 }
 
-fn summarize_ci(report: Report, expected_head: &str) -> Result<CiSummary, String> {
-    if !crate::worktrees::valid_commit(expected_head) {
-        return Err("CI inspection requires one exact full commit".into());
+pub(crate) type PublishedCiReader =
+    dyn Fn(&Published, &Cancellation) -> Result<CiSummary, String> + Send + Sync;
+
+pub(crate) fn inspect_published_ci(
+    pr: &Published,
+    stop: &Cancellation,
+) -> Result<CiSummary, String> {
+    inspect_ci_with(
+        &pr.repository,
+        pr.number,
+        &pr.account,
+        &pr.commit,
+        &Gh { stop: Some(stop) },
+    )
+}
+
+fn inspect_ci_with(
+    repository: &str,
+    number: u32,
+    expected_account: &str,
+    expected_head: &str,
+    reader: &dyn Reader,
+) -> Result<CiSummary, String> {
+    if !crate::worktrees::valid_commit(expected_head) || expected_head.len() != 40 {
+        return Err("CI inspection requires one exact full GitHub commit".into());
     }
-    if report.head_commit != expected_head {
+    let observed_account = read_account(repository, number, expected_account, reader)?;
+    let mut pr: CiPull = read_pull(
+        repository,
+        number,
+        "number,url,headRefOid,statusCheckRollup",
+        reader,
+    )?;
+    pr.url = verified_url(repository, number, pr.number, &pr.url)?;
+    if pr.head_ref_oid != expected_head {
         return Err("The pull request head changed; inspect the new exact commit instead".into());
     }
+    recheck_account(reader, expected_account, &observed_account)?;
+    Ok(summarize_ci(repository, pr))
+}
 
+fn summarize_ci(repository: &str, pr: CiPull) -> CiSummary {
+    let total = pr.status_check_rollup.len();
+    let checks_truncated = total > MAX_CHECKS;
     let mut passing = 0usize;
     let mut failing = 0usize;
     let mut pending = 0usize;
     let mut unknown = 0usize;
-    for check in &report.checks {
+    for check in pr.status_check_rollup.iter().take(MAX_CHECKS).map(check) {
         let kind = check.kind.to_ascii_uppercase();
         let status = check.status.to_ascii_uppercase();
         let conclusion = check.conclusion.to_ascii_uppercase();
@@ -285,46 +352,54 @@ fn summarize_ci(report: Report, expected_head: &str) -> Result<CiSummary, String
 
     let state = if failing > 0 {
         CiState::Failing
-    } else if report.reported_checks == 0 {
+    } else if total == 0 {
         CiState::NoChecks
-    } else if report.checks_truncated || unknown > 0 {
+    } else if checks_truncated || unknown > 0 {
         CiState::Incomplete
     } else if pending > 0 {
         CiState::Pending
-    } else if passing == report.reported_checks {
+    } else if passing == total {
         CiState::Passing
     } else {
         CiState::Incomplete
     };
 
-    Ok(CiSummary {
-        repository: report.repository,
-        number: report.number,
-        url: report.url,
-        head_commit: report.head_commit,
+    CiSummary {
+        repository: repository.into(),
+        number: pr.number,
+        url: pr.url,
+        head_commit: pr.head_ref_oid,
         state,
-        total: report.reported_checks,
+        total,
         passing,
         failing,
         pending,
         unknown,
-        checks_truncated: report.checks_truncated,
-        observed_at: report.observed_at,
+        checks_truncated,
+        observed_at: observed_at(),
         read_only: true,
         note: "Exact-head GitHub check metadata only; no logs, annotations, tokens or write authority were read.",
-    })
+    }
 }
 
-fn inspect_with(
+fn read_account(
     repository: &str,
     number: u32,
     expected_account: &str,
     reader: &dyn Reader,
-) -> Result<Report, String> {
+) -> Result<String, String> {
     if !repository_ok(repository) || number == 0 || !account_ok(expected_account) {
         return Err("Enter a GitHub owner/repository, nonzero PR number and exact login".into());
     }
-    let observed_account = account(reader, expected_account)?;
+    account(reader, expected_account)
+}
+
+fn read_pull<T: serde::de::DeserializeOwned>(
+    repository: &str,
+    number: u32,
+    fields: &str,
+    reader: &dyn Reader,
+) -> Result<T, String> {
     let target = format!("github.com/{repository}");
     let number_arg = number.to_string();
     let bytes = reader.run(&[
@@ -334,14 +409,43 @@ fn inspect_with(
         "--repo",
         &target,
         "--json",
-        FIELDS,
+        fields,
     ])?;
-    let pr: Pull = serde_json::from_slice(&bytes)
-        .map_err(|_| "GitHub returned incomplete or invalid PR metadata")?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "GitHub returned incomplete or invalid PR metadata".into())
+}
+
+fn verified_url(repository: &str, number: u32, observed: u32, url: &str) -> Result<String, String> {
     let expected_url = format!("https://github.com/{repository}/pull/{number}");
-    if pr.number != number
-        || !pr.url.eq_ignore_ascii_case(&expected_url)
-        || pr.head_ref_oid.len() != 40
+    if observed != number || !url.eq_ignore_ascii_case(&expected_url) {
+        return Err("GitHub returned a changed or unsupported PR identity".into());
+    }
+    Ok(expected_url)
+}
+
+fn recheck_account(reader: &dyn Reader, expected: &str, observed: &str) -> Result<(), String> {
+    if account(reader, expected)? != observed {
+        return Err("GitHub account changed during inspection".into());
+    }
+    Ok(())
+}
+
+fn observed_at() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+fn inspect_with(
+    repository: &str,
+    number: u32,
+    expected_account: &str,
+    reader: &dyn Reader,
+) -> Result<Report, String> {
+    let observed_account = read_account(repository, number, expected_account, reader)?;
+    let pr: Pull = read_pull(repository, number, FIELDS, reader)?;
+    let expected_url = verified_url(repository, number, pr.number, &pr.url)?;
+    if pr.head_ref_oid.len() != 40
         || !crate::worktrees::valid_commit(&pr.head_ref_oid)
         || !matches!(pr.state.as_str(), "OPEN" | "CLOSED" | "MERGED")
         || !matches!(
@@ -353,9 +457,7 @@ fn inspect_with(
     }
     // Detect an account switch while this read was in flight. No mutation
     // authority follows even when the account and all checks appear healthy.
-    if account(reader, expected_account)? != observed_account {
-        return Err("GitHub account changed during inspection".into());
-    }
+    recheck_account(reader, expected_account, &observed_account)?;
     let reported_checks = pr.status_check_rollup.len();
     let file_details_complete =
         pr.files.len() == pr.changed_files as usize && pr.files.len() <= MAX_FILES;
@@ -396,9 +498,7 @@ fn inspect_with(
         file_details_complete,
         additions: pr.additions,
         deletions: pr.deletions,
-        observed_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_secs()),
+        observed_at: observed_at(),
         read_only: true,
         note: "Observed CLI metadata only; checks may be incomplete or stale. This is not proof of code correctness, merge readiness, or permission to write.",
     })
@@ -510,130 +610,82 @@ mod tests {
         assert!(inspect_with("example/repo", 7, "owner", &reader).is_err());
     }
     #[test]
-    fn ci_summary_is_exact_head_and_conservative() {
+    fn ci_summary_is_exact_head_and_requests_only_check_metadata() {
         let reader = fake(vec![
             json!({"login":"owner"}),
             pr(),
             json!({"login":"owner"}),
         ]);
-        let report = inspect_with("example/repo", 7, "owner", &reader).unwrap();
-        let summary = summarize_ci(report, &"a".repeat(40)).unwrap();
+        let summary =
+            inspect_ci_with("example/repo", 7, "owner", &"a".repeat(40), &reader).unwrap();
         assert_eq!(summary.state, CiState::Pending);
         assert_eq!(
             (summary.passing, summary.pending, summary.failing),
             (1, 1, 0)
         );
         assert!(summary.read_only);
+        assert_eq!(
+            reader.calls.borrow()[1],
+            [
+                "pr",
+                "view",
+                "7",
+                "--repo",
+                "github.com/example/repo",
+                "--json",
+                "number,url,headRefOid,statusCheckRollup"
+            ]
+        );
+
+        let reader = fake(vec![json!({"login":"owner"}), pr()]);
+        let error =
+            inspect_ci_with("example/repo", 7, "owner", &"b".repeat(40), &reader).unwrap_err();
+        assert!(error.contains("head changed"));
+        assert_eq!(reader.calls.borrow().len(), 2);
 
         let reader = fake(vec![
             json!({"login":"owner"}),
             pr(),
-            json!({"login":"owner"}),
+            json!({"login":"other"}),
         ]);
-        let report = inspect_with("example/repo", 7, "owner", &reader).unwrap();
-        assert!(summarize_ci(report, &"b".repeat(40)).is_err());
+        assert!(inspect_ci_with("example/repo", 7, "owner", &"a".repeat(40), &reader).is_err());
+        let mut wrong = pr();
+        wrong["number"] = json!(8);
+        let reader = fake(vec![json!({"login":"owner"}), wrong]);
+        assert!(inspect_ci_with("example/repo", 7, "owner", &"a".repeat(40), &reader).is_err());
     }
 
     #[test]
     fn ci_summary_never_promotes_failure_unknown_truncation_or_empty_to_passing() {
-        let base = Report {
-            account: "owner".into(),
-            repository: "example/repo".into(),
-            number: 7,
-            url: "https://github.com/example/repo/pull/7".into(),
-            title: "t".into(),
-            state: "OPEN".into(),
-            draft: false,
-            head_commit: "a".repeat(40),
-            base: "main".into(),
-            merge_commit: None,
-            mergeability: "UNKNOWN".into(),
-            review_decision: String::new(),
-            checks: vec![],
-            reported_checks: 0,
-            checks_truncated: false,
-            files: vec![],
-            changed_files: 0,
-            file_details_complete: true,
-            additions: 0,
-            deletions: 0,
-            observed_at: 1,
-            read_only: true,
-            note: "fixture",
+        let ci = |status_check_rollup| {
+            summarize_ci(
+                "example/repo",
+                CiPull {
+                    number: 7,
+                    url: "https://github.com/example/repo/pull/7".into(),
+                    head_ref_oid: "a".repeat(40),
+                    status_check_rollup,
+                },
+            )
         };
-        assert_eq!(
-            summarize_ci(base, &"a".repeat(40)).unwrap().state,
-            CiState::NoChecks
-        );
+        let completed = |conclusion| {
+            json!({
+                "__typename": "CheckRun",
+                "name": "Linux",
+                "status": "COMPLETED",
+                "conclusion": conclusion,
+            })
+        };
 
-        let make = |check: Check, truncated: bool| Report {
-            checks: vec![check],
-            reported_checks: if truncated { 101 } else { 1 },
-            checks_truncated: truncated,
-            ..Report {
-                account: "owner".into(),
-                repository: "example/repo".into(),
-                number: 7,
-                url: "https://github.com/example/repo/pull/7".into(),
-                title: "t".into(),
-                state: "OPEN".into(),
-                draft: false,
-                head_commit: "a".repeat(40),
-                base: "main".into(),
-                merge_commit: None,
-                mergeability: "UNKNOWN".into(),
-                review_decision: String::new(),
-                checks: vec![],
-                reported_checks: 0,
-                checks_truncated: false,
-                files: vec![],
-                changed_files: 0,
-                file_details_complete: true,
-                additions: 0,
-                deletions: 0,
-                observed_at: 1,
-                read_only: true,
-                note: "fixture",
-            }
-        };
-        let failure = make(
-            Check {
-                kind: "CheckRun".into(),
-                name: "Linux".into(),
-                status: "COMPLETED".into(),
-                conclusion: "FAILURE".into(),
-            },
-            false,
-        );
+        assert_eq!(ci(vec![]).state, CiState::NoChecks);
+        assert_eq!(ci(vec![completed("FAILURE")]).state, CiState::Failing);
         assert_eq!(
-            summarize_ci(failure, &"a".repeat(40)).unwrap().state,
-            CiState::Failing
-        );
-        let unknown = make(
-            Check {
-                kind: "CheckRun".into(),
-                name: "mystery".into(),
-                status: "COMPLETED".into(),
-                conclusion: "UNKNOWN_NEW_VALUE".into(),
-            },
-            false,
-        );
-        assert_eq!(
-            summarize_ci(unknown, &"a".repeat(40)).unwrap().state,
+            ci(vec![completed("UNKNOWN_NEW_VALUE")]).state,
             CiState::Incomplete
         );
-        let truncated = make(
-            Check {
-                kind: "CheckRun".into(),
-                name: "Linux".into(),
-                status: "COMPLETED".into(),
-                conclusion: "SUCCESS".into(),
-            },
-            true,
-        );
-        assert_eq!(
-            summarize_ci(truncated, &"a".repeat(40)).unwrap().state,
-            CiState::Incomplete
-        );
+        assert_eq!(ci(vec![completed("SUCCESS")]).state, CiState::Passing);
+        let truncated = ci(vec![completed("SUCCESS"); MAX_CHECKS + 1]);
+        assert!(truncated.checks_truncated);
+        assert_eq!(truncated.state, CiState::Incomplete);
     }
 }

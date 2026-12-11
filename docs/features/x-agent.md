@@ -369,7 +369,11 @@ missing proof cannot publish. The publication review names the actual commit,
 changed files, test suite, run/node, exact GitHub destination, and the local
 review-worktree command for inspecting the diff. A new explicit approval is
 required even in Autonomous mode. It uses the native one-use publication path
-above, never a provider shell, automatic merge, or unreviewed retry.
+above. The same review includes one read-only CI snapshot after verified PR
+creation, scoped to the published repository, PR number, account and commit.
+X displays both the PR URL and the observed CI state. Stop, failed reads, or
+a changed head can leave CI unverified while the PR remains published. If checks
+are still pending, use `hex agent github-ci` to inspect the same full commit again.
 
 The supported phrase grammar is intentionally bounded. Passing the selected
 suite does not by itself prove semantic correctness, coverage of every failing

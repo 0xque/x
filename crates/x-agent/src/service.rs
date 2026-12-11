@@ -360,6 +360,7 @@ pub struct Service {
     machine: Arc<Mutex<Arc<dyn crate::workflows::Host>>>,
     project_processes: Arc<crate::project_processes::Manager>,
     github_publisher: Arc<dyn crate::github_publish::Publisher>,
+    github_ci_reader: Arc<crate::github_read::PublishedCiReader>,
 }
 
 fn now() -> u64 {
@@ -444,6 +445,7 @@ impl Service {
             machine: Arc::new(Mutex::new(Arc::new(crate::workflows::system::SystemHost))),
             project_processes: Arc::new(crate::project_processes::Manager::default()),
             github_publisher: Arc::new(crate::github_publish::GhPublisher),
+            github_ci_reader: Arc::new(crate::github_read::inspect_published_ci),
         }
     }
 
