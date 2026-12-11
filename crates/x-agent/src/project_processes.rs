@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
-#[cfg(unix)]
 use uuid::Uuid;
 
 #[cfg(not(target_os = "linux"))]
