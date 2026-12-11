@@ -4365,7 +4365,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
     );
     assert_eq!(task.steps.len(), 1);
     assert!(task.steps[0].title.contains("Development server"));
-    assert!(task.steps[0].title.contains("sleep"));
+    assert!(task.steps[0].title.contains("python3"));
     assert!(foreground.launched.lock().unwrap().is_empty());
 
     service.approve(task.id).unwrap();
