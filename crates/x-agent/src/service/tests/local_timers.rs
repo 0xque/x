@@ -433,6 +433,7 @@ fn invalid_and_compound_reminders_keep_their_contents_local() {
         "schedule a reminder named Fixture at 2027-11-07 01:30",
         "open Firefox then schedule a reminder named \"private payload",
         "open Firefox then list due reminders",
+        "open Firefox then snooze reminder Private Fixture until tomorrow",
         "cancel reminder Fixture then open Firefox",
         "schedule a reminder named Fixture at 2000-01-01 12:00 +00:00",
         "schedule a reminder named Fixture at 2090-01-01 12:00 +00:00",
@@ -455,4 +456,112 @@ fn invalid_and_compound_reminders_keep_their_contents_local() {
     );
     assert!(!path.exists());
     assert!(launcher.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn snooze_moves_one_reviewed_receipt_and_it_becomes_due_again_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("timers");
+    let (service, _) = configured(&path);
+    let store = service.timer_store().unwrap().reminders();
+    store
+        .schedule(
+            "Tea",
+            crate::timers::now_ms().unwrap() + 300,
+            &Cancellation::default(),
+        )
+        .unwrap();
+    thread::sleep(Duration::from_millis(335));
+    let original = store
+        .unique_due("tea", crate::timers::now_ms().unwrap())
+        .unwrap();
+    let (another_service, _) = configured(&path);
+    let stale_ack = another_service
+        .plan_spoken("mark due reminders seen", Mode::Actions)
+        .unwrap();
+
+    let until = (crate::timers::now_ms().unwrap() + 2400).div_ceil(1000) * 1000;
+    let plan = service
+        .plan_spoken(
+            &format!("snooze reminder TEA until {}", schedule_time(until)),
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(plan.phase, Phase::AwaitingApproval);
+    assert_eq!(
+        plan.steps[0].request.as_ref().unwrap().capability,
+        "reminder.snooze"
+    );
+    assert!(plan.steps[0].title.contains("Tea"));
+    assert!(plan.steps[0].title.contains(" UTC until "));
+    service.approve_if_automatic(plan.id).unwrap();
+    assert_eq!(service.unseen_reminder_count().unwrap(), 1);
+    service.approve(plan.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |snapshot| !snapshot.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    let snoozed = store
+        .pending("tea", crate::timers::now_ms().unwrap())
+        .unwrap();
+    assert_eq!(snoozed.id, original.id);
+    assert_eq!(snoozed.deadline_ms, until);
+    assert_eq!(service.unseen_reminder_count().unwrap(), 0);
+    another_service.approve(stale_ack.id).unwrap();
+    assert_eq!(
+        wait_for(&another_service, |snapshot| !snapshot.phase.is_busy()).phase,
+        Phase::Failed
+    );
+    drop(another_service);
+    drop(service);
+
+    let left = until.saturating_sub(crate::timers::now_ms().unwrap());
+    thread::sleep(Duration::from_millis(left + 30));
+    let (restarted, _) = configured(&path);
+    assert_eq!(restarted.poll_reminder_due().unwrap(), 1);
+    assert_eq!(restarted.poll_reminder_due().unwrap(), 0);
+    assert_eq!(restarted.unseen_reminder_count().unwrap(), 1);
+    assert_eq!(
+        restarted
+            .timer_store()
+            .unwrap()
+            .reminders()
+            .unique_due("Tea", crate::timers::now_ms().unwrap())
+            .unwrap()
+            .deadline_ms,
+        until
+    );
+}
+
+#[test]
+fn snooze_refuses_ambiguous_names_and_a_new_pending_reminder_with_the_same_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let (service, _) = configured(&directory.path().join("timers"));
+    let store = service.timer_store().unwrap().reminders();
+    let stop = Cancellation::default();
+    let later_ms = crate::timers::now_ms().unwrap() + 900_000;
+    let phrase = format!("snooze reminder Tea until {}", schedule_time(later_ms));
+
+    store
+        .schedule("Tea", crate::timers::now_ms().unwrap() + 280, &stop)
+        .unwrap();
+    thread::sleep(Duration::from_millis(315));
+    let plan = service.plan_spoken(&phrase, Mode::Actions).unwrap();
+    store
+        .schedule("tea", crate::timers::now_ms().unwrap() + 1600, &stop)
+        .unwrap();
+    service.approve(plan.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |snapshot| !snapshot.phase.is_busy()).phase,
+        Phase::Failed
+    );
+    assert_eq!(service.unseen_reminder_count().unwrap(), 1);
+    thread::sleep(Duration::from_millis(1620));
+    assert!(
+        service
+            .plan_spoken(&phrase, Mode::Actions)
+            .unwrap_err()
+            .contains("More than one")
+    );
+    assert_eq!(service.unseen_reminder_count().unwrap(), 2);
 }

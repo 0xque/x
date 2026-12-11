@@ -41,6 +41,7 @@ const TIMER_INBOX: &[&str] = &[
 const TIMER_SEEN: &[&str] = &["mark elapsed timers seen"];
 const REMINDER_SCHEDULE: &[&str] = &["schedule a reminder named", "schedule reminder named"];
 const REMINDER_RESCHEDULE: &[&str] = &["reschedule reminder", "reschedule the reminder"];
+const REMINDER_SNOOZE: &[&str] = &["snooze reminder", "snooze the reminder"];
 const REMINDER_CANCEL: &[&str] = &["cancel reminder", "cancel the reminder"];
 const REMINDER_LIST: &[&str] = &["list reminders", "show reminders"];
 const REMINDER_INBOX: &[&str] = &[
@@ -71,6 +72,7 @@ pub(crate) fn is_timer_request(utterance: &str) -> bool {
         .chain(TIMER_SEEN.iter().copied())
         .chain(REMINDER_CANCEL.iter().copied())
         .chain(REMINDER_RESCHEDULE.iter().copied())
+        .chain(REMINDER_SNOOZE.iter().copied())
         .chain(REMINDER_LIST.iter().copied())
         .chain(REMINDER_INBOX.iter().copied())
         .chain(REMINDER_SEEN.iter().copied())
@@ -134,6 +136,12 @@ fn timer_request(text: &str) -> Option<Action> {
         Command::Reschedule {
             name: name(label),
             when,
+        }
+    } else if let Some(rest) = strip_prefix_ci(text, REMINDER_SNOOZE) {
+        let (label, until) = split_reminder_time(rest, " until ")?;
+        Command::Snooze {
+            name: name(label),
+            until,
         }
     } else {
         let rest = strip_prefix_ci(text, TIMER_START)?;

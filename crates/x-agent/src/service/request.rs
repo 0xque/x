@@ -77,6 +77,14 @@ impl ActionRequest {
     }
 
     pub(super) fn title(&self) -> String {
+        if let Some(super::timers::Review::DueReminder(receipt)) = &self.timer_review
+            && let Action::Timer {
+                command: crate::timers::Command::Snooze { until, .. },
+            } = &self.action
+            && let Ok(due) = crate::timers::reminder_time(receipt.deadline_ms)
+        {
+            return format!("Snooze reminder {:?} due {due} until {until}", receipt.name);
+        }
         if let Some(super::timers::Review::PendingReminder(receipt)) = &self.timer_review
             && let Ok(when) = crate::timers::reminder_time(receipt.deadline_ms)
         {

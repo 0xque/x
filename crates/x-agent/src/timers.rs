@@ -31,6 +31,7 @@ pub enum Command {
     Cancel { name: String },
     Schedule { name: String, when: String },
     Reschedule { name: String, when: String },
+    Snooze { name: String, until: String },
     ListReminders,
     ReminderInbox,
     MarkRemindersSeen,
@@ -50,6 +51,10 @@ impl Command {
                 validate_name(name)?;
                 reminder_deadline(when)?;
             }
+            Self::Snooze { name, until } => {
+                validate_name(name)?;
+                reminder_deadline(until)?;
+            }
             Self::Cancel { name } | Self::CancelReminder { name } => validate_name(name)?,
             Self::List | Self::Inbox | Self::MarkSeen => (),
             Self::ListReminders | Self::ReminderInbox | Self::MarkRemindersSeen => (),
@@ -68,6 +73,7 @@ impl Command {
             Self::Cancel { name } => format!("Cancel timer {name:?}"),
             Self::Schedule { name, when } => format!("Schedule reminder {name:?} at {when}"),
             Self::Reschedule { name, when } => format!("Reschedule reminder {name:?} to {when}"),
+            Self::Snooze { name, until } => format!("Snooze reminder {name:?} until {until}"),
             Self::ListReminders => "List reminders".into(),
             Self::ReminderInbox => "List due reminders".into(),
             Self::MarkRemindersSeen => "Mark due reminders seen".into(),
@@ -80,6 +86,7 @@ impl Command {
             self,
             Self::Schedule { .. }
                 | Self::Reschedule { .. }
+                | Self::Snooze { .. }
                 | Self::ListReminders
                 | Self::ReminderInbox
                 | Self::MarkRemindersSeen
@@ -195,6 +202,24 @@ impl Data {
                 timer.state = State::Due;
             }
         }
+    }
+
+    fn check_pending_slot(&self, name: &str, noun: &str) -> Result<(), String> {
+        let key = name.to_lowercase();
+        let pending = self
+            .timers
+            .iter()
+            .filter(|timer| timer.state == State::Running);
+        if pending
+            .clone()
+            .any(|timer| timer.name.to_lowercase() == key)
+        {
+            return Err(format!("A {noun} named {name:?} is already running"));
+        }
+        if pending.count() >= MAX_RUNNING {
+            return Err(format!("Too many pending {noun}s"));
+        }
+        Ok(())
     }
 }
 
@@ -327,6 +352,45 @@ impl Store {
         })
     }
 
+    pub(crate) fn unique_due(&self, name: &str, now: u64) -> Result<Receipt, String> {
+        validate_name(name)?;
+        let key = name.to_lowercase();
+        let mut matching = self
+            .inbox(now)?
+            .into_iter()
+            .filter(|receipt| receipt.name.to_lowercase() == key);
+        let receipt = matching
+            .next()
+            .ok_or_else(|| format!("No unseen due reminder named {name:?}"))?;
+        if matching.next().is_some() {
+            return Err(format!(
+                "More than one unseen due reminder is named {name:?}. Review the inbox first."
+            ));
+        }
+        Ok(receipt)
+    }
+
+    pub(crate) fn snooze(
+        &self,
+        receipt: &Receipt,
+        deadline_ms: u64,
+        stop: &Cancellation,
+    ) -> Result<(), String> {
+        self.update(stop, |data, now| {
+            check_reminder_deadline(deadline_ms, now)?;
+            let index = data
+                .timers
+                .iter()
+                .position(|timer| timer.state.unseen() && receipt.matches(timer))
+                .ok_or("The reviewed due reminder changed. Review the inbox again.")?;
+            data.check_pending_slot(&receipt.name, self.noun())?;
+            let reminder = &mut data.timers[index];
+            reminder.deadline_ms = deadline_ms;
+            reminder.state = State::Running;
+            Ok(())
+        })
+    }
+
     pub(crate) fn cancel_reminder(
         &self,
         receipt: &Receipt,
@@ -352,20 +416,7 @@ impl Store {
         self.update(stop, |data, now| {
             let deadline_ms = deadline(now)?;
             let noun = self.noun();
-            let running = data
-                .timers
-                .iter()
-                .filter(|timer| timer.state == State::Running);
-            let key = name.to_lowercase();
-            if running
-                .clone()
-                .any(|timer| timer.name.to_lowercase() == key)
-            {
-                return Err(format!("A {noun} named {name:?} is already running"));
-            }
-            if running.count() >= MAX_RUNNING {
-                return Err(format!("Too many pending {noun}s"));
-            }
+            data.check_pending_slot(name, noun)?;
             if data.timers.len() >= MAX_RECORDS {
                 let index = data
                     .timers

@@ -6,9 +6,7 @@
 
 mod schedule;
 
-use schedule::{
-    LOCAL_SCHEDULE_READ, LOCAL_SCHEDULE_WRITE, REMINDER_NAME, REMINDER_SCHEDULE_PARAMETERS,
-};
+use schedule::{LOCAL_SCHEDULE_READ, LOCAL_SCHEDULE_WRITE};
 
 use serde::Serialize;
 
@@ -1228,51 +1226,13 @@ registry! {
         outputs: &[Output { name: "timer", kind: OutputKind::SystemState, description: "Verified local timer state" }],
         ..LOCAL_SCHEDULE_WRITE
     };
-    SCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Schedule { .. } } => Capability {
-        id: "reminder.schedule",
-        title: "Schedule local reminder",
-        description: "Keep a one-shot reminder at an explicitly dated and offset time.",
-        example: "schedule a reminder named tea at 2027-01-20 18:30 +05:30",
-        parameters: REMINDER_SCHEDULE_PARAMETERS,
-        ..LOCAL_SCHEDULE_WRITE
-    };
-    RESCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Reschedule { .. } } => Capability {
-        id: "reminder.reschedule",
-        title: "Reschedule exact local reminder",
-        description: "Review the old and new times, then move the same pending reminder.",
-        example: "reschedule reminder tea to 2027-01-20 19:00 +05:30",
-        parameters: REMINDER_SCHEDULE_PARAMETERS,
-        ..LOCAL_SCHEDULE_WRITE
-    };
-    LIST_REMINDERS: Action::Timer { command: crate::timers::Command::ListReminders } => Capability {
-        id: "reminder.list",
-        title: "List local reminders",
-        description: "Show scheduled reminders and recent due history.",
-        example: "list reminders",
-        ..LOCAL_SCHEDULE_READ
-    };
-    REMINDER_INBOX: Action::Timer { command: crate::timers::Command::ReminderInbox } => Capability {
-        id: "reminder.inbox",
-        title: "Read due reminders",
-        description: "Read unseen due reminders from the owner-local inbox.",
-        example: "list due reminders",
-        ..LOCAL_SCHEDULE_READ
-    };
-    MARK_REMINDERS_SEEN: Action::Timer { command: crate::timers::Command::MarkRemindersSeen } => Capability {
-        id: "reminder.mark_seen",
-        title: "Mark due reminders seen",
-        description: "Acknowledge the exact cohort of reviewed reminder receipts.",
-        example: "mark due reminders seen",
-        ..LOCAL_SCHEDULE_WRITE
-    };
-    CANCEL_REMINDER: Action::Timer { command: crate::timers::Command::CancelReminder { .. } } => Capability {
-        id: "reminder.cancel",
-        title: "Cancel scheduled reminder",
-        description: "Cancel the exact reviewed future reminder.",
-        example: "cancel reminder tea",
-        parameters: REMINDER_NAME,
-        ..LOCAL_SCHEDULE_WRITE
-    };
+    SCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Schedule { .. } } => schedule::SCHEDULE_REMINDER;
+    RESCHEDULE_REMINDER: Action::Timer { command: crate::timers::Command::Reschedule { .. } } => schedule::RESCHEDULE_REMINDER;
+    LIST_REMINDERS: Action::Timer { command: crate::timers::Command::ListReminders } => schedule::LIST_REMINDERS;
+    REMINDER_INBOX: Action::Timer { command: crate::timers::Command::ReminderInbox } => schedule::REMINDER_INBOX;
+    MARK_REMINDERS_SEEN: Action::Timer { command: crate::timers::Command::MarkRemindersSeen } => schedule::MARK_REMINDERS_SEEN;
+    CANCEL_REMINDER: Action::Timer { command: crate::timers::Command::CancelReminder { .. } } => schedule::CANCEL_REMINDER;
+    SNOOZE_REMINDER: Action::Timer { command: crate::timers::Command::Snooze { .. } } => schedule::SNOOZE_REMINDER;
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",
         category: "Files",

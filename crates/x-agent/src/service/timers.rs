@@ -7,6 +7,7 @@ use crate::timers::{self, Command, Receipt, Store};
 pub(super) enum Review {
     Cancel(uuid::Uuid),
     PendingReminder(Receipt),
+    DueReminder(Receipt),
     MarkSeen(Vec<Receipt>),
 }
 
@@ -54,6 +55,11 @@ impl Service {
                 let now = timers::now_ms()?;
                 timers::check_reminder_deadline(timers::reminder_deadline(when)?, now)?;
                 Ok(Some(Review::PendingReminder(store.pending(name, now)?)))
+            }
+            Command::Snooze { name, until } => {
+                let now = timers::now_ms()?;
+                timers::check_reminder_deadline(timers::reminder_deadline(until)?, now)?;
+                Ok(Some(Review::DueReminder(store.unique_due(name, now)?)))
             }
             _ => Ok(None),
         }
@@ -125,6 +131,16 @@ impl Service {
                 store.reschedule(receipt, timers::reminder_deadline(when)?, stop)?;
                 Ok(ExecutionOutcome::confirmed(
                     format!("Reminder {:?} rescheduled to {when}", receipt.name),
+                    EffectEvidence::OwnedFileWrite,
+                ))
+            }
+            Command::Snooze { until, .. } => {
+                let Some(Review::DueReminder(receipt)) = review else {
+                    return Err("The reminder snooze has no reviewed receipt".into());
+                };
+                store.snooze(receipt, timers::reminder_deadline(until)?, stop)?;
+                Ok(ExecutionOutcome::confirmed(
+                    format!("Reminder {:?} snoozed until {until}", receipt.name),
                     EffectEvidence::OwnedFileWrite,
                 ))
             }
