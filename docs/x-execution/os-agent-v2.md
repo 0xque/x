@@ -462,6 +462,16 @@ whole write. Receipts that elapsed after review stay unseen. Old receipts
 reported through the activity feed enter the inbox as unseen. The bounded
 store can reclaim seen receipts to make room for a new timer.
 
+### Native command discovery
+
+Quick's catalog browses the generated registry by category and ranks exact
+IDs, titles and examples ahead of broader term matches. Every catalog
+target is read-only. Results have stable IDs, bounded pages and a local-only
+empty state. The descriptor detail shows the current availability check,
+the applicable approval policy and the evidence the executor can provide.
+Changing the search clears the selected detail. The operator can reopen
+or refresh a descriptor to read its latest availability.
+
 ### Reviewed local document checks
 
 `files.list_documents`, `files.checksum_document`, `files.verify_document`

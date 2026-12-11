@@ -12,6 +12,9 @@ const PANE_SIZE: (f32, f32) = (980.0, 760.0);
 const GOLDEN_SCALE: f32 = 2.0;
 
 fn runtime(scene: &str, dark: bool, size: (f32, f32)) -> Runtime<Ui> {
+    if scene == "agent-command-catalog" {
+        return agent::catalog_runtime(dark, size, GOLDEN_SCALE, true);
+    }
     let mut state = Ui::with(AppSettings::default(), Service::Fixture(Vec::new()));
     let (_, apply) = SCENES
         .iter()
@@ -2438,6 +2441,7 @@ fn goldens() {
     let _goldens = Goldens::collect();
     for dark in [true, false] {
         check_golden("portal", dark, GOLDEN_SIZE);
+        check_golden("agent-command-catalog", dark, (620.0, 700.0));
         for scene in [
             "history",
             "mac-labs-link",

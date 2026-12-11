@@ -302,7 +302,7 @@ pub enum Requirement {
 
 impl Action {
     pub(crate) fn requires_direct_local_review(&self) -> bool {
-        matches!(self, Self::Timer { .. } | Self::Documents { .. })
+        self.capability().requires_direct_local_review()
     }
 
     /// Risk comes from the executable capability descriptor. This keeps

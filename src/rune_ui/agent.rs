@@ -6,6 +6,8 @@ mod composer;
 mod dialogue;
 mod edit;
 mod quick;
+#[cfg(test)]
+pub(super) use quick::catalog_runtime;
 mod results;
 mod runs;
 mod workflows;
@@ -32,6 +34,7 @@ pub(super) struct AgentPane {
     dialogue: dialogue::Dialogue,
     input: TextEdit,
     quick_query: TextEdit,
+    quick_catalog: quick::Catalog,
     snippet_trigger: TextEdit,
     snippet_value: TextEdit,
     snippet_note: Option<String>,
@@ -69,6 +72,7 @@ impl Default for AgentPane {
             dialogue: Default::default(),
             input: TextEdit::default(),
             quick_query: TextEdit::default(),
+            quick_catalog: Default::default(),
             snippet_trigger: TextEdit::default(),
             snippet_value: TextEdit::default(),
             snippet_note: None,
