@@ -357,9 +357,9 @@ mod tests {
 
     #[test]
     fn floating_readback_uses_tree_layers_and_excludes_grouped_or_fullscreen_windows() {
-        let window = |id, fullscreen_mode, sticky| {
+        let window = |kind, id, fullscreen_mode, sticky| {
             serde_json::json!({
-                "type": "con", "id": id, "app_id": "foot", "pid": id, "sticky": sticky,
+                "type": kind, "id": id, "app_id": "foot", "pid": id, "sticky": sticky,
                 "fullscreen_mode": fullscreen_mode, "nodes": []
             })
         };
