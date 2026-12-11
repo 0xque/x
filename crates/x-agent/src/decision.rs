@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::tools::{self, Action, Reply};
 
+#[doc(hidden)]
+pub mod benchmark;
 mod plans;
 
 const MAX_CANDIDATES: usize = 12;

@@ -4207,7 +4207,40 @@ fn dependent_spoken_launch_failure_skips_exact_move_without_partial_success() {
 }
 
 #[test]
+fn decider_fixture_ambiguous_request_has_no_desktop_effect() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().to_path_buf();
+    let (service, _, foreground) = rig();
+    service.set_workflow_dirs(home.join("workflows"), home.clone());
+    let host = Arc::new(crate::workflows::tests::Fake::new());
+    service.set_machine(host.clone());
+    service.set_autonomy_mode(AutonomyMode::Autonomous);
+    service.set_planner(Some(Arc::new(FakePlanner(Ok(tools::Reply::Dictation)))));
+
+    assert!(
+        service
+            .plan_spoken(
+                "Friday, open either Firefox or Chromium, whichever.",
+                Mode::Actions
+            )
+            .is_err()
+    );
+    assert!(host.log().is_empty());
+    assert!(host.windows_now().is_empty());
+    assert!(foreground.launched.lock().unwrap().is_empty());
+}
+
+#[test]
 fn decider_selected_dependency_uses_the_same_reviewed_graph_boundary() {
+    assert_decider_dependency("please put a fresh browser over on the third workspace", 3);
+}
+
+#[test]
+fn decider_fixture_paraphrase_moves_the_verified_window() {
+    assert_decider_dependency("Please open Firefox then move it to workspace four.", 4);
+}
+
+fn assert_decider_dependency(transcript: &str, workspace: u8) {
     use crate::wm::{Op, Target, Ws};
 
     let temp = tempfile::tempdir().unwrap();
@@ -4227,16 +4260,11 @@ fn decider_selected_dependency_uses_the_same_reviewed_graph_boundary() {
         Action::Window {
             op: Op::Move,
             target: Target::default(),
-            ws: Some(Ws::N(3)),
+            ws: Some(Ws::N(workspace)),
         },
     ]))))));
 
-    let task = service
-        .plan(
-            "please put a fresh browser over on the third workspace",
-            Mode::Actions,
-        )
-        .unwrap();
+    let task = service.plan_spoken(transcript, Mode::Actions).unwrap();
     assert_eq!(task.phase, Phase::AwaitingApproval);
     assert_eq!(task.steps.len(), 2);
     assert!(service.lock().model_stop.is_none());
@@ -4250,8 +4278,14 @@ fn decider_selected_dependency_uses_the_same_reviewed_graph_boundary() {
     service.approve(task.id).unwrap();
     let done = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
     assert_eq!(done.phase, Phase::Completed);
-    assert_eq!(host.windows_now()[0].workspace, 3);
-    assert_eq!(host.log(), ["Open firefox", "move firefox to 3"]);
+    assert_eq!(host.windows_now()[0].workspace, i64::from(workspace));
+    assert_eq!(
+        host.log(),
+        [
+            "Open firefox".to_string(),
+            format!("move firefox to {workspace}")
+        ]
+    );
 }
 
 #[cfg(unix)]

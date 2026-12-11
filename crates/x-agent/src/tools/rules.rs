@@ -1,0 +1,225 @@
+//! Deterministic, bounded speech parsing over an installed application catalog.
+
+use crate::wm::apps;
+
+use super::{
+    Action, BROWSERS, MAX_STEPS, MAX_TRANSCRIPT, SEARCH, SITES, lookup, normalize_app,
+    screenshot_request, sequence, strip_wake_word, wants_opencode_terminal,
+};
+
+fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    let lower = s.to_ascii_lowercase();
+    prefixes.iter().find_map(|p| {
+        let rest = lower.strip_prefix(p)?;
+        rest.starts_with(' ')
+            .then(|| s[s.len() - rest.len()..].trim_start())
+    })
+}
+
+/// Strict local phrase matching: a screenshot may contain private pixels,
+/// so a sentence merely mentioning screenshots must never trigger capture.
+fn recent_file_request(text: &str) -> Option<Action> {
+    let lower = text.trim().to_ascii_lowercase();
+    let action = match lower.as_str() {
+        "find the pdf i downloaded yesterday"
+        | "find the pdf downloaded yesterday"
+        | "find my pdf from yesterday" => Action::FindRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        },
+        "open the pdf i downloaded yesterday"
+        | "open the pdf downloaded yesterday"
+        | "find the pdf i downloaded yesterday and open it"
+        | "find the pdf downloaded yesterday and open it"
+        | "find my pdf from yesterday and open it" => Action::OpenRecentFile {
+            extension: "pdf".into(),
+            period: "yesterday".into(),
+        },
+        _ => return None,
+    };
+    Some(action)
+}
+
+fn parse_one(text: &str, entries: &[apps::Entry]) -> Option<Vec<Action>> {
+    let text = text.trim().trim_end_matches(['?', '.', '!', ' ']);
+    if let Some(action) = recent_file_request(text) {
+        return Some(vec![action]);
+    }
+    if let Some(req) = crate::wm::parse::parse_with(text, entries) {
+        return Some(vec![Action::Window {
+            op: req.op,
+            target: req.target,
+            ws: req.ws,
+        }]);
+    }
+    if let Some(shot) = screenshot_request(text) {
+        return Some(vec![shot]);
+    }
+    if let Some(op) = crate::browser_tab::parse(text) {
+        return Some(vec![Action::BrowserTab { op }]);
+    }
+    if let Some(op) = crate::sys::parse(text) {
+        return Some(vec![Action::System { op }]);
+    }
+    let mut browser = String::new();
+    let mut search_text = text.to_string();
+    if let Some(rest) = strip_prefix_ci(text, &["open up", "open", "launch", "start"]) {
+        // "open Firefox and search YouTube for ..." is ONE browser launch with the destination.
+        let lower = rest.to_ascii_lowercase();
+        for joiner in [" and ", " then "] {
+            if let Some(i) = lower.find(joiner) {
+                let tail = &rest[i + joiner.len()..];
+                if let Some(app) = normalize_app(&rest[..i]).filter(|a| BROWSERS.contains(a))
+                    && strip_prefix_ci(tail, &["search", "look up", "find"]).is_some()
+                {
+                    browser = app.to_string();
+                    search_text = tail.to_string();
+                }
+            }
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(&search_text, &["search", "look up", "find"]) {
+        let lower = rest.to_ascii_lowercase();
+        let (site, rest) = SEARCH
+            .iter()
+            .map(|(s, _)| *s)
+            .find_map(|s| {
+                lower
+                    .strip_prefix(s)
+                    .filter(|r| r.starts_with(' '))
+                    .map(|r| (s, rest[rest.len() - r.len()..].trim_start()))
+            })
+            .unwrap_or(("google", rest));
+        let query = sequence::literal(strip_prefix_ci(rest, &["for"]).unwrap_or(rest))?.to_string();
+        let action = Action::Search {
+            target: site.into(),
+            query,
+            browser,
+        };
+        return action.validate().ok().map(|a| vec![a]);
+    }
+    if wants_opencode_terminal(text) {
+        return Some(vec![Action::Opencode]);
+    }
+    if let Some(goal) = strip_prefix_ci(
+        text,
+        &[
+            "start a temporary session to",
+            "start a temp session to",
+            "spin up a temporary session to",
+            "spin up a session to",
+            "start a session to",
+        ],
+    ) {
+        return Action::Session {
+            goal: goal.trim().to_string(),
+        }
+        .validate()
+        .ok()
+        .map(|a| vec![a]);
+    }
+    if let Some(rest) = strip_prefix_ci(text, &["switch to", "go to", "focus"]) {
+        let rest = rest.trim();
+        if let Some(number) =
+            strip_prefix_ci(rest, &["workspace"]).and_then(|n| n.trim().parse::<u8>().ok())
+        {
+            return Action::Window {
+                op: crate::wm::Op::Workspace,
+                target: crate::wm::Target::default(),
+                ws: Some(crate::wm::Ws::N(number)),
+            }
+            .validate()
+            .ok()
+            .map(|a| vec![a]);
+        }
+        return normalize_app(rest).map(|app| {
+            vec![Action::Window {
+                op: crate::wm::Op::Focus,
+                target: crate::wm::Target {
+                    app: app.into(),
+                    pick: None,
+                },
+                ws: None,
+            }]
+        });
+    }
+    if let Some(rest) = strip_prefix_ci(text, &["type", "write"]) {
+        let typed = sequence::literal(rest)?;
+        return Action::Type {
+            text: typed.to_string(),
+        }
+        .validate()
+        .ok()
+        .map(|a| vec![a]);
+    }
+    let rest = strip_prefix_ci(text, &["open up", "open", "launch", "start"])?;
+    if let Some(app) = normalize_app(rest) {
+        return Some(vec![Action::App { target: app.into() }]);
+    }
+    // Unknown-to-the-hardcoded-list app names can still be genuine installed
+    // apps. Only exact, unique desktop-entry catalog matches are accepted.
+    let name = rest.trim().to_ascii_lowercase();
+    if let Some(app) = apps::installed_in(&name, entries) {
+        return Some(vec![Action::App { target: app.id }]);
+    }
+    if let Some(url) = lookup(SITES, &name) {
+        return Some(vec![Action::Url {
+            target: (*url).into(),
+            browser: String::new(),
+        }]);
+    }
+    let url = if rest.starts_with("https://") {
+        rest.to_string()
+    } else {
+        format!("https://{rest}")
+    };
+    if rest.contains('.') && !rest.contains(char::is_whitespace) {
+        return Action::Url {
+            target: url,
+            browser: String::new(),
+        }
+        .validate()
+        .ok()
+        .map(|a| vec![a]);
+    }
+    None
+}
+
+/// Deterministic rule planner. `None` means "not understood": nothing runs.
+pub fn plan_rules(utterance: &str) -> Option<Vec<Action>> {
+    plan_rules_in(utterance, &apps::load())
+}
+
+pub(crate) fn plan_rules_in(utterance: &str, entries: &[apps::Entry]) -> Option<Vec<Action>> {
+    let content = strip_wake_word(utterance);
+    if content.is_empty() || content.chars().count() > MAX_TRANSCRIPT {
+        return None;
+    }
+    if let Some(one) = parse_one(&content, entries) {
+        return Some(one);
+    }
+    let parts = sequence::split_steps(&content)?;
+    if parts.len() <= 1 || parts.len() > MAX_STEPS {
+        return None;
+    }
+    let mut actions = Vec::new();
+    for part in &parts {
+        append_steps(&mut actions, parse_one(part, entries)?);
+    }
+    Some(actions)
+}
+
+/// Preserve the browser destination when its launch is immediately followed by
+/// a search without an explicit browser. The search itself launches that browser;
+/// this does not resolve or bind a particular browser window.
+pub(crate) fn append_steps(actions: &mut Vec<Action>, mut next: Vec<Action>) {
+    if let Some(Action::App { target }) = actions.last()
+        && BROWSERS.contains(&target.as_str())
+        && let [Action::Search { browser, .. }] = next.as_mut_slice()
+        && browser.is_empty()
+    {
+        *browser = target.clone();
+        actions.pop();
+    }
+    actions.extend(next);
+}
