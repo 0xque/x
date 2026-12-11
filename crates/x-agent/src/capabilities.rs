@@ -4,6 +4,7 @@
 //! descriptor before it compiles. Execution still occurs only through the existing
 //! typed handlers; catalog metadata never grants authority or bypasses policy.
 
+mod documents;
 mod schedule;
 
 use schedule::{LOCAL_SCHEDULE_READ, LOCAL_SCHEDULE_WRITE};
@@ -327,6 +328,12 @@ impl Capability {
                         },
                     }
                 }
+                Requirement::LocalDocuments => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason:
+                        "the exact local folder and kernel descriptor support are checked at review"
+                            .into(),
+                },
                 Requirement::ScopedFiles => {
                     let available = dirs::home_dir().is_some_and(|home| {
                         std::fs::symlink_metadata(home.join("Downloads")).is_ok_and(|metadata| {
@@ -1233,6 +1240,10 @@ registry! {
     MARK_REMINDERS_SEEN: Action::Timer { command: crate::timers::Command::MarkRemindersSeen } => schedule::MARK_REMINDERS_SEEN;
     CANCEL_REMINDER: Action::Timer { command: crate::timers::Command::CancelReminder { .. } } => schedule::CANCEL_REMINDER;
     SNOOZE_REMINDER: Action::Timer { command: crate::timers::Command::Snooze { .. } } => schedule::SNOOZE_REMINDER;
+    LIST_DOCUMENTS: Action::Documents { command: crate::documents::Command::List { .. } } => documents::LIST;
+    CHECKSUM_DOCUMENT: Action::Documents { command: crate::documents::Command::Checksum { .. } } => documents::CHECKSUM;
+    VERIFY_DOCUMENT: Action::Documents { command: crate::documents::Command::Verify { .. } } => documents::VERIFY;
+    COMPARE_DOCUMENTS: Action::Documents { command: crate::documents::Command::Compare { .. } } => documents::COMPARE;
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",
         category: "Files",

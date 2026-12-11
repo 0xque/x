@@ -14,7 +14,9 @@ const MAX_QUERY: usize = 300;
 mod outcome;
 mod rules;
 pub use rules::plan_rules;
-pub(crate) use rules::{append_steps, is_named_download_request, is_timer_request, plan_rules_in};
+pub(crate) use rules::{
+    append_steps, is_document_request, is_named_download_request, is_timer_request, plan_rules_in,
+};
 pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
 
@@ -167,6 +169,11 @@ pub enum Action {
     Timer {
         command: crate::timers::Command,
     },
+    /// Exact local document observations cannot come from a remote planner.
+    #[serde(skip_deserializing)]
+    Documents {
+        command: crate::documents::Command,
+    },
     /// Search Downloads by exact local filename without opening or reading the file.
     #[serde(skip_deserializing)]
     FindNamedDownload {
@@ -285,6 +292,7 @@ pub enum Requirement {
     SystemMedia,
     SystemBattery,
     ScopedFiles,
+    LocalDocuments,
     LocalTimers,
     ProjectProcess,
     GitHubRead,
@@ -293,6 +301,10 @@ pub enum Requirement {
 }
 
 impl Action {
+    pub(crate) fn requires_direct_local_review(&self) -> bool {
+        matches!(self, Self::Timer { .. } | Self::Documents { .. })
+    }
+
     /// Risk comes from the executable capability descriptor. This keeps
     /// autonomous policy and the user-facing catalog on one source of truth.
     pub fn risk(&self) -> Risk {
@@ -318,6 +330,7 @@ impl Action {
             Self::Terminal { directory } => format!("Open a terminal in {directory}"),
             Self::Folder { directory } => format!("Open folder {directory}"),
             Self::Timer { command } => command.describe(),
+            Self::Documents { command } => command.describe(),
             Self::FindNamedDownload { name } => format!("Find {name:?} in Downloads"),
             Self::FindRecentFile { extension, period } => {
                 format!("Find one {extension} file in Downloads modified {period}")
@@ -437,6 +450,7 @@ impl Action {
             }
             Self::Copy { text } => crate::clipboard::validate(text)?,
             Self::Timer { command } => command.validate()?,
+            Self::Documents { command } => command.validate()?,
             Self::FindNamedDownload { name } => crate::recent_files::validate_download_name(name)?,
             Self::FindRecentFile { extension, period }
             | Self::OpenRecentFile { extension, period } => {
@@ -651,6 +665,9 @@ impl Action {
             Self::Copy { .. } => Err("Copy runs through the clipboard helper".into()),
             Self::Timer { .. } => {
                 Err("Timers run through the approved local Actions service".into())
+            }
+            Self::Documents { .. } => {
+                Err("Document checks run through the approved local Actions service".into())
             }
             Self::FindNamedDownload { .. }
             | Self::FindRecentFile { .. }
@@ -1346,12 +1363,8 @@ pub(crate) fn validate_sequence(actions: &[Action]) -> Result<(), String> {
     if actions.len() > MAX_STEPS {
         return Err("Planner exceeded maximum allowed steps".into());
     }
-    if actions.len() > 1
-        && actions
-            .iter()
-            .any(|action| matches!(action, Action::Timer { .. }))
-    {
-        return Err("Timer operations need their own local command".into());
+    if actions.len() > 1 && actions.iter().any(Action::requires_direct_local_review) {
+        return Err("Timer and document operations need their own local command".into());
     }
     if actions.len() > 1 && actions.iter().any(|a| matches!(a, Action::Session { .. })) {
         return Err("A session step must be the only step".into());

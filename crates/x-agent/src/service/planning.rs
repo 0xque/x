@@ -141,6 +141,7 @@ impl Service {
     /// True when this request would go to the model (the rules do not know it).
     pub fn needs_model(&self, text: &str) -> bool {
         if tools::is_timer_request(text)
+            || tools::is_document_request(text)
             || tools::is_named_download_request(text)
             || developer_journey::parse(text).is_some()
             || mixed_proposal::recognizes(text)
@@ -256,13 +257,17 @@ impl Service {
         {
             return result;
         }
-        if tools::is_timer_request(text) {
+        if tools::is_document_request(text) || tools::is_timer_request(text) {
+            let document = tools::is_document_request(text);
             if mode != Mode::Actions {
-                return Err("Use Actions mode to manage local timers and reminders".into());
+                return Err("Use Actions mode for private local commands".into());
             }
-            let actions = tools::plan_rules(text).ok_or(
-                "Use one local timer or reminder action. For example: start a timer named tea for 5 minutes, or schedule a reminder named tea at YYYY-MM-DD HH:MM +HH:MM",
-            )?;
+            let syntax = if document {
+                "Use one local document action, for example: checksum document \"report.pdf\" in Downloads"
+            } else {
+                "Use one local timer or reminder action. For example: start a timer named tea for 5 minutes, or schedule a reminder named tea at YYYY-MM-DD HH:MM +HH:MM"
+            };
+            let actions = tools::plan_rules(text).ok_or(syntax)?;
             return self.plan_task(
                 text,
                 Mode::Actions,
@@ -513,11 +518,16 @@ impl Service {
                 .into_iter()
                 .map(|action| {
                     let action = action.validate()?;
+                    if action.requires_direct_local_review() && options.origin != Origin::Rules {
+                        return Err("Document and timer actions must come from a direct local command".into());
+                    }
                     let timer_review = if let Action::Timer { command } = &action {
-                        if options.origin != Origin::Rules {
-                            return Err("Timer actions must come from a direct local command".into());
-                        }
                         self.prepare_timer(command)?
+                    } else {
+                        None
+                    };
+                    let document_review = if let Action::Documents { command } = &action {
+                        Some(self.prepare_document(command)?)
                     } else {
                         None
                     };
@@ -575,7 +585,7 @@ impl Service {
                         || matches!(action, Action::Computer { .. });
                     changed_focus |= unobserved_window
                         || matches!(action, Action::BrowserTab { .. });
-                    Ok((action, target, timer_review))
+                    Ok((action, target, timer_review, document_review))
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -597,7 +607,7 @@ impl Service {
                 let actions: Vec<_> = prepared
                     .into_iter()
                     .enumerate()
-                    .map(|(step, (action, target, timer_review))| {
+                    .map(|(step, (action, target, timer_review, document_review))| {
                         let mut request = ActionRequest::new(
                             ActionId { task: id, step },
                             options.origin,
@@ -606,6 +616,7 @@ impl Service {
                             target,
                         );
                         request.timer_review = timer_review;
+                        request.document_review = document_review;
                         request
                     })
                     .collect();
@@ -701,10 +712,10 @@ impl Service {
         s.review = if mode == Mode::Actions
             && window_dialogue.is_none()
             && !options.require_review
-            && actions
-                .iter()
-                .all(|request| request.metadata.risk.is_low_risk())
-        {
+            && actions.iter().all(|request| {
+                request.metadata.risk.is_low_risk()
+                    && !request.action.requires_direct_local_review()
+            }) {
             Review::LowRisk
         } else {
             Review::Required

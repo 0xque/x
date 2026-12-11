@@ -335,6 +335,9 @@ impl Service {
                 Action::Timer { command } => {
                     self.execute_timer(command, request.timer_review.as_ref(), stop)
                 }
+                Action::Documents { .. } => {
+                    self.execute_document(request.document_review.as_ref(), stop)
+                }
                 Action::Type { .. } => {
                     let waited = match actions.get(i.wrapping_sub(1)) {
                         Some(launched) if launched.action.launches_window() => {

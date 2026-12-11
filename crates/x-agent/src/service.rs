@@ -30,6 +30,7 @@ mod corrections;
 mod developer_journey;
 pub use corrections::CorrectionReview;
 mod desktop_lease;
+mod documents;
 mod edit;
 mod effects;
 mod execution;

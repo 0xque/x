@@ -328,6 +328,9 @@ pub(super) fn finish_state(
     s.pending_integration = None;
     s.pending_publication = None;
     s.project_command = None;
+    for request in &mut s.actions {
+        request.document_review = None;
+    }
     set_phase(s, phase);
     audit_best_effort(s, AuditKind::Finished, None);
     if let Some(e) = error {

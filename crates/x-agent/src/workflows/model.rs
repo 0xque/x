@@ -270,6 +270,9 @@ pub fn normalize(phrase: &str) -> String {
 
 /// Whether a phrase already means something built in, so a workflow may not claim it.
 pub fn is_builtin_phrase(phrase: &str) -> bool {
+    if tools::is_document_request(phrase) {
+        return true;
+    }
     let phrase = normalize(phrase);
     tools::plan_rules(&phrase).is_some()
         || crate::context::commands::parse(&phrase).is_some()
@@ -478,9 +481,11 @@ pub(super) fn check_action(action: &StepAction, home: &Path) -> Result<(), Strin
                 .ok_or("X does not understand that phrase as a built-in action")?;
             if actions
                 .iter()
-                .any(|action| matches!(action, tools::Action::Timer { .. }))
+                .any(tools::Action::requires_direct_local_review)
             {
-                return Err("Timer operations need a direct local Actions command".into());
+                return Err(
+                    "Timer and document operations need a direct local Actions command".into(),
+                );
             }
             if actions
                 .iter()
