@@ -27,6 +27,7 @@ impl Backend for Native {
             Cap::MoveToWorkspace,
             Cap::SwitchWorkspace,
             Cap::Floating,
+            Cap::Geometry,
             Cap::Close,
         ]
     }
@@ -56,6 +57,19 @@ impl Backend for Native {
                     .find(|w| w.id == win.id)
                     .unwrap()
                     .floating = Some(*on);
+            }
+            Cmd::Geometry {
+                win, before, to, ..
+            } => {
+                world
+                    .windows
+                    .iter_mut()
+                    .find(|window| window.id == win.id)
+                    .unwrap()
+                    .geometry = Some(wm::Geometry {
+                    rect: *to,
+                    ..*before
+                });
             }
             Cmd::Close(id) => world.windows.retain(|window| &window.id != id),
             Cmd::Move { win, to } => {
@@ -150,6 +164,7 @@ fn window(id: &str, pid: u32, class: &str) -> WinInfo {
         maximized: false,
         fullscreen: None,
         floating: Some(false),
+        geometry: None,
         recent: u32::MAX,
     }
 }
@@ -183,6 +198,72 @@ fn untouched(launcher: &NativeLauncher) {
     let world = launcher.native.0.lock().unwrap();
     assert!(world.commands.is_empty());
     assert!(world.dispatched.is_empty());
+}
+
+#[test]
+fn spoken_resize_requires_review_and_keeps_its_exact_target() {
+    let (service, launcher) = native_rig();
+    service.set_trust_actions(true);
+    {
+        let mut world = launcher.native.0.lock().unwrap();
+        let window = &mut world.windows[1];
+        window.floating = Some(true);
+        window.fullscreen = Some(false);
+        window.geometry = Some(wm::Geometry {
+            workspace_id: 101,
+            area: wm::Rect {
+                x: 0,
+                y: 0,
+                width: 1024,
+                height: 768,
+            },
+            rect: wm::Rect {
+                x: 10,
+                y: 20,
+                width: 320,
+                height: 240,
+            },
+        });
+    }
+    assert!(
+        service
+            .preview_ambient_command("resize this window to 600 by 480")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        service
+            .plan_spoken("focus firefox then center firefox", Mode::Actions)
+            .is_err()
+    );
+    let task = service
+        .plan_spoken("resize this window to 600 by 480", Mode::Actions)
+        .unwrap();
+    assert_eq!(task.phase, Phase::AwaitingApproval);
+    service.approve_if_automatic(task.id).unwrap();
+    untouched(&launcher);
+
+    launcher.native.0.lock().unwrap().focused = Some("browser".into());
+    service.approve(task.id).unwrap();
+    assert_eq!(
+        wait_for(&service, |s| !s.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    let world = launcher.native.0.lock().unwrap();
+    assert!(
+        matches!(world.commands.as_slice(), [Cmd::Geometry { win, workspace: 1, .. }]
+        if win.id == "editor" && win.pid == 20)
+    );
+    assert_eq!(world.windows[0].geometry, None);
+    assert_eq!(
+        world.windows[1].geometry.unwrap().rect,
+        wm::Rect {
+            x: 10,
+            y: 20,
+            width: 600,
+            height: 480
+        }
+    );
 }
 
 #[test]

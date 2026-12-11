@@ -126,6 +126,7 @@ mod tests {
                 maximized: false,
                 fullscreen: None,
                 floating: None,
+                geometry: None,
                 recent: 0,
             };
             View {

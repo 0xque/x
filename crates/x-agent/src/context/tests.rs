@@ -15,6 +15,7 @@ pub fn win(id: &str, pid: u32, class: &str, title: &str, ws: i64) -> WinInfo {
         maximized: false,
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: u32::MAX,
     }
 }

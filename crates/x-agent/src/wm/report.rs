@@ -15,7 +15,7 @@ use super::win11::Win11;
 use super::x11::X11;
 use super::{Backend, Cap};
 
-const CAPABILITIES: [Cap; 9] = [
+const CAPABILITIES: [Cap; 10] = [
     Cap::List,
     Cap::Focus,
     Cap::SwitchWorkspace,
@@ -23,6 +23,7 @@ const CAPABILITIES: [Cap; 9] = [
     Cap::Maximize,
     Cap::Fullscreen,
     Cap::Floating,
+    Cap::Geometry,
     Cap::Minimize,
     Cap::Close,
 ];
@@ -484,6 +485,7 @@ impl Doctor {
                 Cap::Maximize => "Maximize windows",
                 Cap::Fullscreen => "Enter and exit window fullscreen",
                 Cap::Floating => "Change window floating mode",
+                Cap::Geometry => "Center and resize ordinary floating windows",
                 Cap::Minimize => "Minimize windows",
                 Cap::Close => "Close windows",
             };

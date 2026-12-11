@@ -428,6 +428,15 @@ new mode and workspace. The other command can change the mode again. Layout
 placement follows the compositor. Other adapters report these operations as
 unsupported, and headless Sway coverage uses an owned fixture window.
 
+### Verified floating-window geometry
+
+`window.center` and `window.resize` are standalone, explicitly reviewed
+Sway operations. X binds the exact visible floating window and reads its
+logical-pixel rectangle, native workspace identity and usable bounds. It
+checks them again before dispatch and verifies the full resulting rectangle.
+Undo restores the old rectangle only while those values still match.
+Other adapters report geometry unavailable.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

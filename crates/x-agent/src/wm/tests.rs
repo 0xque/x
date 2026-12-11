@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) mod contract;
 mod floating;
+mod geometry;
 mod targets;
 mod workspaces;
 
@@ -39,6 +40,7 @@ fn win(id: &str, class: &str, title: &str, ws: i64) -> WinInfo {
         maximized: false,
         fullscreen: Some(false),
         floating: Some(false),
+        geometry: None,
         recent: u32::MAX,
     }
 }
@@ -86,6 +88,7 @@ fn world(wins: Vec<WinInfo>) -> Fake {
             Cap::Maximize,
             Cap::Fullscreen,
             Cap::Floating,
+            Cap::Geometry,
             Cap::Minimize,
             Cap::Close,
         ],
@@ -165,6 +168,16 @@ impl Backend for Fake {
             Cmd::Floating { win, on, .. } => {
                 if let Some(x) = w.wins.iter_mut().find(|x| x.id == win.id) {
                     x.floating = Some(*on);
+                }
+            }
+            Cmd::Geometry {
+                win, before, to, ..
+            } => {
+                if let Some(x) = w.wins.iter_mut().find(|x| x.id == win.id) {
+                    x.geometry = Some(Geometry {
+                        rect: *to,
+                        ..*before
+                    });
                 }
             }
             Cmd::Minimize { win } => {
@@ -713,6 +726,48 @@ fn live_sway() {
         assert!(window.same_identity(&original));
         assert_eq!(window.place, original.place);
         assert_eq!(window.floating, Some(floating));
+        if floating {
+            let before = window.floating_geometry().unwrap();
+            let width = if before.rect.width == 420 { 460 } else { 420 };
+            let command = p(&format!("resize this window to {width} by 320")).unwrap();
+            let approved = controller.prepare_window(&command).unwrap();
+            let outcome = controller
+                .run_with_target(&command, Some(&approved))
+                .unwrap_or_else(|error| {
+                    panic!("resize: {error}; readback: {:?}", own_window(&controller))
+                });
+            assert!(outcome.undoable);
+            let resized = own_window(&controller).unwrap();
+            assert!(resized.same_identity(&original));
+            let after = resized.floating_geometry().unwrap();
+            assert_eq!((after.rect.width, after.rect.height), (width, 320));
+            assert_eq!(after.workspace_id, before.workspace_id);
+            assert_eq!(after.area, before.area);
+            assert_ne!(
+                (after.rect.x, after.rect.y),
+                (
+                    after.area.x + i32::from(after.area.width - width) / 2,
+                    after.area.y + i32::from(after.area.height - 320) / 2,
+                )
+            );
+            assert!(ask(&mut controller, "center this window").unwrap().undoable);
+            let centered = own_window(&controller)
+                .unwrap()
+                .floating_geometry()
+                .unwrap();
+            assert_eq!(
+                centered.rect.x,
+                after.area.x + i32::from(after.area.width - width) / 2
+            );
+            assert_eq!(
+                centered.rect.y,
+                after.area.y + i32::from(after.area.height - 320) / 2
+            );
+            ask(&mut controller, "undo").unwrap();
+            assert_eq!(own_window(&controller).unwrap().geometry, Some(after));
+            ask(&mut controller, "undo").unwrap();
+            assert_eq!(own_window(&controller).unwrap().geometry, Some(before));
+        }
     }
     controller.run(&request(Op::Close, None)).unwrap();
     assert!(own_window(&controller).is_none());

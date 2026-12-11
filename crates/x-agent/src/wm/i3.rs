@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Backend, Cap, Cmd, Place, WinInfo, WmError};
+use super::{Backend, Cap, Cmd, Geometry, Place, Rect, WinInfo, WmError};
 
 pub struct I3 {
     pub bin: &'static str,
@@ -62,10 +62,25 @@ fn numeric(id: &str) -> Result<&str, WmError> {
     }
 }
 
+fn rectangle(value: &Value) -> Option<Rect> {
+    Some(Rect {
+        x: value["x"].as_i64()?.try_into().ok()?,
+        y: value["y"].as_i64()?.try_into().ok()?,
+        width: value["width"].as_u64()?.try_into().ok()?,
+        height: value["height"].as_u64()?.try_into().ok()?,
+    })
+}
+
+fn workspace_area(node: &Value) -> Option<(i64, Rect)> {
+    let id = node["id"].as_i64().filter(|id| *id > 0)?;
+    Some((id, rectangle(&node["rect"])?))
+}
+
 fn collect(
     node: &Value,
     ws: i64,
     floating: Option<bool>,
+    area: Option<(i64, Rect)>,
     out: &mut Vec<WinInfo>,
     focus: &mut Option<String>,
 ) {
@@ -75,6 +90,11 @@ fn collect(
         ws
     };
     let kind = node["type"].as_str();
+    let area = if kind == Some("workspace") {
+        workspace_area(node)
+    } else {
+        area
+    };
     let floating = if matches!(kind, Some("con" | "floating_con"))
         && (node["fullscreen_mode"].as_i64() != Some(0) || node["sticky"] == true)
     {
@@ -113,6 +133,18 @@ fn collect(
                 _ => None,
             },
             floating,
+            geometry: (floating == Some(true)
+                && kind == Some("floating_con")
+                && node["visible"] == true)
+                .then_some(area)
+                .flatten()
+                .and_then(|(workspace_id, area)| {
+                    Some(Geometry {
+                        workspace_id,
+                        area,
+                        rect: rectangle(&node["rect"])?,
+                    })
+                }),
             recent: u32::MAX,
         });
     }
@@ -122,9 +154,44 @@ fn collect(
         ("floating_nodes", floating.map(|_| true)),
     ] {
         for child in node[key].as_array().into_iter().flatten() {
-            collect(child, ws, mode, out, focus);
+            collect(child, ws, mode, area, out, focus);
         }
     }
+}
+
+fn windows_from_tree(tree: &Value) -> Vec<WinInfo> {
+    let mut windows = Vec::new();
+    collect(tree, 0, Some(false), None, &mut windows, &mut None);
+
+    // Sway lists shown and hidden scratchpad containers in this focus stack.
+    fn nodes(value: &Value) -> &[Value] {
+        value["nodes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    let scratch = nodes(tree)
+        .iter()
+        .find(|node| node["name"] == "__i3")
+        .and_then(|node| {
+            nodes(node)
+                .iter()
+                .find(|node| node["name"] == "__i3_scratch")
+        })
+        .and_then(|node| node["focus"].as_array());
+    if let Some(scratch) = scratch {
+        for window in &mut windows {
+            if window
+                .id
+                .parse::<i64>()
+                .ok()
+                .is_some_and(|id| scratch.iter().any(|n| n.as_i64() == Some(id)))
+            {
+                window.geometry = None;
+            }
+        }
+    }
+    windows
 }
 
 /// Enabling fullscreen can replace an existing fullscreen container. Inspect
@@ -201,15 +268,13 @@ impl Backend for I3 {
             Cap::Close,
         ];
         if self.bin == "swaymsg" {
-            caps.push(Cap::Floating);
+            caps.extend([Cap::Floating, Cap::Geometry]);
         }
         caps
     }
 
     fn windows(&self) -> Result<Vec<WinInfo>, WmError> {
-        let mut out = Vec::new();
-        collect(&self.json("get_tree")?, 0, Some(false), &mut out, &mut None);
-        Ok(out)
+        Ok(windows_from_tree(&self.json("get_tree")?))
     }
 
     fn focused(&self) -> Result<Option<String>, WmError> {
@@ -218,6 +283,7 @@ impl Backend for I3 {
             &self.json("get_tree")?,
             0,
             Some(false),
+            None,
             &mut Vec::new(),
             &mut focus,
         );
@@ -239,6 +305,32 @@ impl Backend for I3 {
     }
 
     fn check_before_dispatch(&self, cmd: &Cmd) -> Result<(), WmError> {
+        if let Cmd::Geometry {
+            win,
+            workspace,
+            before,
+            to,
+        } = cmd
+        {
+            if !to.within(before.area) {
+                return Err(WmError::Unsupported(
+                    "Window geometry must fit the original workspace".into(),
+                ));
+            }
+            return if self.windows()?.iter().any(|w| {
+                w.id == win.id
+                    && w.pid == win.pid
+                    && w.class == win.class
+                    && w.workspace == *workspace
+                    && w.floating_geometry() == Ok(*before)
+            }) {
+                Ok(())
+            } else {
+                Err(WmError::NotFound(
+                    "The window or its geometry changed".into(),
+                ))
+            };
+        }
         let Cmd::Floating { win, workspace, on } = cmd else {
             return Ok(());
         };
@@ -248,6 +340,7 @@ impl Backend for I3 {
             &self.json("get_tree")?,
             0,
             Some(false),
+            None,
             &mut windows,
             &mut None,
         );
@@ -289,7 +382,7 @@ impl Backend for I3 {
                 let id = numeric(&win.id)?;
                 let tree = self.json("get_tree")?;
                 let mut windows = Vec::new();
-                collect(&tree, 0, Some(false), &mut windows, &mut None);
+                collect(&tree, 0, Some(false), None, &mut windows, &mut None);
                 if !windows.iter().any(|w| {
                     w.id == win.id
                         && w.pid == win.pid
@@ -319,7 +412,27 @@ impl Backend for I3 {
                 numeric(&win.id)?,
                 if *on { "enable" } else { "disable" }
             )),
-            Cmd::Floating { .. } => Err(WmError::Unsupported(
+            Cmd::Geometry {
+                win, before, to, ..
+            } if self.bin == "swaymsg" => {
+                let id = numeric(&win.id)?;
+                if !to.within(before.area) {
+                    return Err(WmError::Unsupported(
+                        "Window geometry must fit the original workspace".into(),
+                    ));
+                }
+                let position = format!("move absolute position {} px {} px", to.x, to.y);
+                let command = if (before.rect.width, before.rect.height) != (to.width, to.height) {
+                    format!(
+                        "[con_id={id}] resize set width {} px height {} px, {position}",
+                        to.width, to.height
+                    )
+                } else {
+                    format!("[con_id={id}] {position}")
+                };
+                self.command(&command)
+            }
+            Cmd::Floating { .. } | Cmd::Geometry { .. } => Err(WmError::Unsupported(
                 "This adapter cannot change window floating mode".into(),
             )),
             Cmd::Close(id) => self.command(&format!("[con_id={}] kill", numeric(id)?)),
@@ -372,7 +485,7 @@ mod tests {
             ]
         });
         let mut windows = Vec::new();
-        collect(&tree, 0, Some(false), &mut windows, &mut None);
+        collect(&tree, 0, Some(false), None, &mut windows, &mut None);
         assert_eq!(
             windows
                 .iter()
@@ -390,8 +503,32 @@ mod tests {
             "type": "workspace", "num": -1, "floating_nodes": [window("floating_con", 8, 0, false)]
         });
         windows.clear();
-        collect(&hidden, 0, Some(false), &mut windows, &mut None);
+        collect(&hidden, 0, Some(false), None, &mut windows, &mut None);
         assert!(windows.is_empty());
+    }
+
+    #[test]
+    fn geometry_requires_a_visible_floating_leaf_and_refuses_shown_scratchpad_members() {
+        let leaf = |id, visible| {
+            serde_json::json!({
+                "id": id, "type": "floating_con", "app_id": "foot", "pid": id,
+                "visible": visible, "fullscreen_mode": 0, "nodes": [],
+                "rect": {"x": 120, "y": 110, "width": 400, "height": 300}
+            })
+        };
+        let tree = serde_json::json!({"nodes": [
+            {"type": "output", "name": "__i3",
+             "nodes": [{"type": "workspace", "name": "__i3_scratch", "focus": [5]}]},
+            {"type": "output", "name": "HEADLESS-1",
+             "nodes": [{"type": "workspace", "id": 42, "num": 1,
+                       "rect": {"x": 0, "y": 24, "width": 1280, "height": 776},
+                       "floating_nodes": [leaf(4, true), leaf(5, true), leaf(6, false)]}]}
+        ]});
+        let windows = windows_from_tree(&tree);
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].floating_geometry().unwrap().workspace_id, 42);
+        assert!(windows[1].geometry.is_none());
+        assert!(windows[2].geometry.is_none());
     }
 
     #[test]
@@ -426,7 +563,7 @@ mod tests {
             }]
         });
         let mut windows = Vec::new();
-        collect(&tree, 0, Some(false), &mut windows, &mut None);
+        collect(&tree, 0, Some(false), None, &mut windows, &mut None);
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].id, "2");
         assert_eq!(windows[0].pid, 1234);

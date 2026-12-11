@@ -165,6 +165,18 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
             None,
         );
     }
+    if let Some(rest) = prefixed(text, &["resize"]) {
+        let (who, dimensions) = rest.rsplit_once(" to ")?;
+        let (width, height) = dimensions
+            .split_once(" by ")
+            .or_else(|| dimensions.split_once('x'))?;
+        let width = width.trim().parse().ok()?;
+        let height = height.trim().parse().ok()?;
+        if !super::geometry::size_supported(width, height) {
+            return None;
+        }
+        return req(Op::Resize { width, height }, target(who, entries)?, None);
+    }
     if let Some(rest) = prefixed(text, &["move", "send", "put"]) {
         let (who, to) = rest
             .split_once(" to ")
@@ -195,6 +207,8 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
         return req(Op::Minimize, target(who, entries)?, None);
     }
     for (verb, op) in [
+        ("center", Op::Center),
+        ("centre", Op::Center),
         ("float", Op::Float),
         ("tile", Op::Tile),
         ("minimize", Op::Minimize),

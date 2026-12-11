@@ -29,7 +29,9 @@ fn prepared_focus_move_and_previous_bind_exact_reviewed_identities() {
                     Cmd::Focus(id) | Cmd::Close(id) => id == "0x3",
                     Cmd::Move { win, .. } | Cmd::Maximize { win, .. } | Cmd::Minimize { win } =>
                         win == "0x3",
-                    Cmd::Fullscreen { win, .. } | Cmd::Floating { win, .. } => win.id == "0x3",
+                    Cmd::Fullscreen { win, .. }
+                    | Cmd::Floating { win, .. }
+                    | Cmd::Geometry { win, .. } => win.id == "0x3",
                     Cmd::Workspace(_) => false,
                 })
         );

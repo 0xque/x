@@ -97,6 +97,7 @@ fn parse_windows(text: &str) -> Vec<WinInfo> {
                 maximized: false,
                 fullscreen: None,
                 floating: None,
+                geometry: None,
                 recent: u32::MAX,
             })
         })
@@ -250,8 +251,8 @@ impl Backend for X11 {
                     "remove,maximized_vert,maximized_horz"
                 },
             ]),
-            Cmd::Floating { .. } => Err(WmError::Unsupported(
-                "This adapter cannot change window floating mode".into(),
+            Cmd::Floating { .. } | Cmd::Geometry { .. } => Err(WmError::Unsupported(
+                "This adapter cannot change floating-window mode or geometry".into(),
             )),
             Cmd::Fullscreen { win, workspace, on } => {
                 let id = window_id(&win.id)?;

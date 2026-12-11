@@ -58,6 +58,7 @@ fn parse(client: &serde_json::Value) -> Option<WinInfo> {
         maximized: client.get("fullscreen").and_then(|v| v.as_i64()) == Some(1),
         fullscreen: None,
         floating: None,
+        geometry: None,
         recent: client
             .get("focusHistoryID")
             .and_then(|v| v.as_u64())
@@ -199,8 +200,8 @@ impl Backend for Hypr {
                     None,
                 )
             }
-            Cmd::Floating { .. } => Err(WmError::Unsupported(
-                "This adapter cannot change window floating mode".into(),
+            Cmd::Floating { .. } | Cmd::Geometry { .. } => Err(WmError::Unsupported(
+                "This adapter cannot change floating-window mode or geometry".into(),
             )),
             Cmd::Fullscreen { .. } => Err(WmError::Unsupported(
                 "Ordinary window fullscreen is unavailable on this adapter".into(),
