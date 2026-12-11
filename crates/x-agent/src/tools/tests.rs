@@ -736,3 +736,29 @@ fn github_publication_is_registered_but_not_remote_planner_authority() {
         "remote planner output must not construct GitHub write actions"
     );
 }
+
+#[test]
+fn github_ci_inspection_is_registered_read_only_and_not_remote_planner_authority() {
+    let action = Action::InspectPullRequestCi {
+        repository: "owner/repo".into(),
+        number: 7,
+        account: "owner".into(),
+        head: "a".repeat(40),
+    }
+    .validate()
+    .unwrap();
+    assert_eq!(action.capability().id, "developer.github.inspect_ci");
+    assert_eq!(action.requirements(), &[Requirement::GitHubRead]);
+    assert_eq!(action.risk(), Risk::Safe);
+    assert!(matches!(
+        action.capability().verification,
+        crate::capabilities::Verification::RemoteReadback
+    ));
+    assert!(
+        parse_reply(
+            r#"{"steps":[{"kind":"inspectpullrequestci","repository":"owner/repo","number":7,"account":"owner","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
+        )
+        .is_err(),
+        "remote planner output must not construct GitHub CI reads"
+    );
+}

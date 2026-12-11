@@ -317,6 +317,19 @@ pub enum AgentCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Summarize bounded hosted CI metadata for one exact pull request head.
+    GithubCi {
+        repository: String,
+        number: u32,
+        /// Exact expected authenticated GitHub login.
+        #[arg(long)]
+        account: String,
+        /// Exact full pull request head commit; inspection refuses if the PR moved.
+        #[arg(long)]
+        head: String,
+        #[command(flatten)]
+        output: Output,
+    },
     /// Plan a clean fast-forward of a task branch into its primary checkout.
     /// Requires project/run/task/start commit and separate owner approval.
     IntegrateFastForward {
@@ -659,6 +672,21 @@ pub(super) fn run(command: AgentCommand) -> u8 {
         AgentCommand::Capabilities { .. } => unreachable!("capabilities handled locally"),
         AgentCommand::Key { .. } => unreachable!("key handled locally"),
         AgentCommand::Context { output } => (AgentAction::Context, output),
+        AgentCommand::GithubCi {
+            repository,
+            number,
+            account,
+            head,
+            output,
+        } => (
+            AgentAction::GithubCi {
+                repository,
+                number,
+                account,
+                head,
+            },
+            output,
+        ),
         AgentCommand::IntegrateFastForward {
             project,
             run_id,

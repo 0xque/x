@@ -37,6 +37,7 @@ pub enum ParameterKind {
     TaskRef,
     RunRef,
     GitHubRepository,
+    PullRequestNumber,
     GitHubAccount,
     GitBranch,
     GitCommit,
@@ -62,6 +63,7 @@ pub enum OutputKind {
     WorkResult,
     LoopbackEndpoint,
     PullRequest,
+    CiStatus,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -338,6 +340,18 @@ impl Capability {
                         },
                     }
                 }
+                Requirement::GitHubRead => Availability {
+                    state: if crate::tools::which("gh").is_some() {
+                        AvailabilityState::NeedsRuntime
+                    } else {
+                        AvailabilityState::Unavailable
+                    },
+                    reason: if crate::tools::which("gh").is_some() {
+                        "installed GitHub CLI, exact account, PR and head commit are checked at inspection".into()
+                    } else {
+                        "GitHub CLI is unavailable".into()
+                    },
+                },
                 Requirement::GitHubWrite => Availability {
                     state: if crate::tools::which("gh").is_some() {
                         AvailabilityState::NeedsRuntime
@@ -1064,6 +1078,29 @@ registry! {
         timeout_secs: 5,
         undo: Undo::None,
         preconditions: "The process must already be owned by X under the exact registered project/task key.",
+    };
+    INSPECT_PULL_REQUEST_CI: Action::InspectPullRequestCi { .. } => Capability {
+        id: "developer.github.inspect_ci",
+        category: "Developer",
+        title: "Inspect exact-head hosted CI",
+        description: "Read bounded GitHub check metadata for one pull request only when its head still matches the exact reviewed commit.",
+        example: "",
+        parameters: &[
+            Parameter { name: "repository", kind: ParameterKind::GitHubRepository, description: "Exact owner/repository" },
+            Parameter { name: "number", kind: ParameterKind::PullRequestNumber, description: "Nonzero pull request number" },
+            Parameter { name: "account", kind: ParameterKind::GitHubAccount, description: "Exact authenticated GitHub login" },
+            Parameter { name: "head", kind: ParameterKind::GitCommit, description: "Exact full pull request head commit expected during inspection" },
+        ],
+        outputs: &[Output { name: "ci", kind: OutputKind::CiStatus, description: "Compact exact-head passing/failing/pending/incomplete/no-checks summary; no logs or annotations" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::GitHubRead],
+        platforms: ALL,
+        handler: Handler::WorkflowService,
+        verification: Verification::RemoteReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 10,
+        undo: Undo::None,
+        preconditions: "GitHub CLI account must match; PR identity/head are rechecked before aggregation; truncated or unknown metadata is never promoted to passing.",
     };
     PUBLISH_PULL_REQUEST: Action::PublishPullRequest { .. } => Capability {
         id: "developer.github.publish_pr",

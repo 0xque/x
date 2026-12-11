@@ -894,6 +894,18 @@ pub fn handle(action: AgentAction) -> ControlReply {
             },
             Err(error) => ControlReply::error("refused", error),
         },
+        AgentAction::GithubCi {
+            repository,
+            number,
+            account,
+            head,
+        } => match x_agent::github_read::inspect_ci(&repository, number, &account, &head) {
+            Ok(report) => match serde_json::to_string(&report) {
+                Ok(json) => ControlReply::unchanged(json),
+                Err(_) => ControlReply::error("unavailable", "Could not serialize CI metadata"),
+            },
+            Err(error) => ControlReply::error("refused", error),
+        },
         AgentAction::Workflow { command, value } => workflows::handle(svc, &command, &value),
         AgentAction::IntegrateFastForward {
             project,

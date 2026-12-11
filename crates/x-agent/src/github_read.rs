@@ -39,12 +39,40 @@ pub struct Report {
     pub note: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Check {
     pub kind: String,
     pub name: String,
     pub status: String,
     pub conclusion: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiState {
+    Passing,
+    Failing,
+    Pending,
+    Incomplete,
+    NoChecks,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CiSummary {
+    pub repository: String,
+    pub number: u32,
+    pub url: String,
+    pub head_commit: String,
+    pub state: CiState,
+    pub total: usize,
+    pub passing: usize,
+    pub failing: usize,
+    pub pending: usize,
+    pub unknown: usize,
+    pub checks_truncated: bool,
+    pub observed_at: u64,
+    pub read_only: bool,
+    pub note: &'static str,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -84,7 +112,7 @@ struct MergeCommit {
     oid: String,
 }
 
-fn login_ok(login: &str) -> bool {
+pub(crate) fn account_ok(login: &str) -> bool {
     (1..=39).contains(&login.len())
         && !login.starts_with('-')
         && !login.ends_with('-')
@@ -97,7 +125,7 @@ pub(crate) fn repository_ok(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else {
         return false;
     };
-    login_ok(owner)
+    account_ok(owner)
         && (1..=100).contains(&name.len())
         && !matches!(name, "." | "..")
         && !name.starts_with('-')
@@ -152,7 +180,7 @@ fn account(reader: &dyn Reader, expected: &str) -> Result<String, String> {
     let bytes = reader.run(&["api", "--hostname", "github.com", "--method", "GET", "user"])?;
     let login: Login =
         serde_json::from_slice(&bytes).map_err(|_| "GitHub did not report an account identity")?;
-    if !login_ok(&login.login) || !login.login.eq_ignore_ascii_case(expected) {
+    if !account_ok(&login.login) || !login.login.eq_ignore_ascii_case(expected) {
         return Err("The authenticated GitHub account does not match the requested account".into());
     }
     Ok(login.login)
@@ -192,13 +220,108 @@ pub fn inspect(repository: &str, number: u32, expected_account: &str) -> Result<
     inspect_with(repository, number, expected_account, &Gh)
 }
 
+pub fn inspect_ci(
+    repository: &str,
+    number: u32,
+    expected_account: &str,
+    expected_head: &str,
+) -> Result<CiSummary, String> {
+    let report = inspect(repository, number, expected_account)?;
+    summarize_ci(report, expected_head)
+}
+
+fn summarize_ci(report: Report, expected_head: &str) -> Result<CiSummary, String> {
+    if !crate::worktrees::valid_commit(expected_head) {
+        return Err("CI inspection requires one exact full commit".into());
+    }
+    if report.head_commit != expected_head {
+        return Err("The pull request head changed; inspect the new exact commit instead".into());
+    }
+
+    let mut passing = 0usize;
+    let mut failing = 0usize;
+    let mut pending = 0usize;
+    let mut unknown = 0usize;
+    for check in &report.checks {
+        let kind = check.kind.to_ascii_uppercase();
+        let status = check.status.to_ascii_uppercase();
+        let conclusion = check.conclusion.to_ascii_uppercase();
+        if kind == "CHECKRUN" {
+            if status != "COMPLETED" {
+                if matches!(
+                    status.as_str(),
+                    "QUEUED" | "IN_PROGRESS" | "WAITING" | "PENDING" | "REQUESTED"
+                ) {
+                    pending += 1;
+                } else {
+                    unknown += 1;
+                }
+            } else if matches!(conclusion.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED") {
+                passing += 1;
+            } else if matches!(
+                conclusion.as_str(),
+                "FAILURE"
+                    | "CANCELLED"
+                    | "TIMED_OUT"
+                    | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE"
+                    | "STALE"
+            ) {
+                failing += 1;
+            } else {
+                unknown += 1;
+            }
+        } else if kind == "STATUSCONTEXT" {
+            match status.as_str() {
+                "SUCCESS" => passing += 1,
+                "FAILURE" | "ERROR" => failing += 1,
+                "PENDING" | "EXPECTED" => pending += 1,
+                _ => unknown += 1,
+            }
+        } else {
+            unknown += 1;
+        }
+    }
+
+    let state = if failing > 0 {
+        CiState::Failing
+    } else if report.reported_checks == 0 {
+        CiState::NoChecks
+    } else if report.checks_truncated || unknown > 0 {
+        CiState::Incomplete
+    } else if pending > 0 {
+        CiState::Pending
+    } else if passing == report.reported_checks {
+        CiState::Passing
+    } else {
+        CiState::Incomplete
+    };
+
+    Ok(CiSummary {
+        repository: report.repository,
+        number: report.number,
+        url: report.url,
+        head_commit: report.head_commit,
+        state,
+        total: report.reported_checks,
+        passing,
+        failing,
+        pending,
+        unknown,
+        checks_truncated: report.checks_truncated,
+        observed_at: report.observed_at,
+        read_only: true,
+        note: "Exact-head GitHub check metadata only; no logs, annotations, tokens or write authority were read.",
+    })
+}
+
 fn inspect_with(
     repository: &str,
     number: u32,
     expected_account: &str,
     reader: &dyn Reader,
 ) -> Result<Report, String> {
-    if !repository_ok(repository) || number == 0 || !login_ok(expected_account) {
+    if !repository_ok(repository) || number == 0 || !account_ok(expected_account) {
         return Err("Enter a GitHub owner/repository, nonzero PR number and exact login".into());
     }
     let observed_account = account(reader, expected_account)?;
@@ -385,5 +508,132 @@ mod tests {
         wrong["url"] = json!("https://github.com/other/repo/pull/7");
         let reader = fake(vec![json!({"login":"owner"}), wrong]);
         assert!(inspect_with("example/repo", 7, "owner", &reader).is_err());
+    }
+    #[test]
+    fn ci_summary_is_exact_head_and_conservative() {
+        let reader = fake(vec![
+            json!({"login":"owner"}),
+            pr(),
+            json!({"login":"owner"}),
+        ]);
+        let report = inspect_with("example/repo", 7, "owner", &reader).unwrap();
+        let summary = summarize_ci(report, &"a".repeat(40)).unwrap();
+        assert_eq!(summary.state, CiState::Pending);
+        assert_eq!(
+            (summary.passing, summary.pending, summary.failing),
+            (1, 1, 0)
+        );
+        assert!(summary.read_only);
+
+        let reader = fake(vec![
+            json!({"login":"owner"}),
+            pr(),
+            json!({"login":"owner"}),
+        ]);
+        let report = inspect_with("example/repo", 7, "owner", &reader).unwrap();
+        assert!(summarize_ci(report, &"b".repeat(40)).is_err());
+    }
+
+    #[test]
+    fn ci_summary_never_promotes_failure_unknown_truncation_or_empty_to_passing() {
+        let base = Report {
+            account: "owner".into(),
+            repository: "example/repo".into(),
+            number: 7,
+            url: "https://github.com/example/repo/pull/7".into(),
+            title: "t".into(),
+            state: "OPEN".into(),
+            draft: false,
+            head_commit: "a".repeat(40),
+            base: "main".into(),
+            merge_commit: None,
+            mergeability: "UNKNOWN".into(),
+            review_decision: String::new(),
+            checks: vec![],
+            reported_checks: 0,
+            checks_truncated: false,
+            files: vec![],
+            changed_files: 0,
+            file_details_complete: true,
+            additions: 0,
+            deletions: 0,
+            observed_at: 1,
+            read_only: true,
+            note: "fixture",
+        };
+        assert_eq!(
+            summarize_ci(base, &"a".repeat(40)).unwrap().state,
+            CiState::NoChecks
+        );
+
+        let make = |check: Check, truncated: bool| Report {
+            checks: vec![check],
+            reported_checks: if truncated { 101 } else { 1 },
+            checks_truncated: truncated,
+            ..Report {
+                account: "owner".into(),
+                repository: "example/repo".into(),
+                number: 7,
+                url: "https://github.com/example/repo/pull/7".into(),
+                title: "t".into(),
+                state: "OPEN".into(),
+                draft: false,
+                head_commit: "a".repeat(40),
+                base: "main".into(),
+                merge_commit: None,
+                mergeability: "UNKNOWN".into(),
+                review_decision: String::new(),
+                checks: vec![],
+                reported_checks: 0,
+                checks_truncated: false,
+                files: vec![],
+                changed_files: 0,
+                file_details_complete: true,
+                additions: 0,
+                deletions: 0,
+                observed_at: 1,
+                read_only: true,
+                note: "fixture",
+            }
+        };
+        let failure = make(
+            Check {
+                kind: "CheckRun".into(),
+                name: "Linux".into(),
+                status: "COMPLETED".into(),
+                conclusion: "FAILURE".into(),
+            },
+            false,
+        );
+        assert_eq!(
+            summarize_ci(failure, &"a".repeat(40)).unwrap().state,
+            CiState::Failing
+        );
+        let unknown = make(
+            Check {
+                kind: "CheckRun".into(),
+                name: "mystery".into(),
+                status: "COMPLETED".into(),
+                conclusion: "UNKNOWN_NEW_VALUE".into(),
+            },
+            false,
+        );
+        assert_eq!(
+            summarize_ci(unknown, &"a".repeat(40)).unwrap().state,
+            CiState::Incomplete
+        );
+        let truncated = make(
+            Check {
+                kind: "CheckRun".into(),
+                name: "Linux".into(),
+                status: "COMPLETED".into(),
+                conclusion: "SUCCESS".into(),
+            },
+            true,
+        );
+        assert_eq!(
+            summarize_ci(truncated, &"a".repeat(40)).unwrap().state,
+            CiState::Incomplete
+        );
     }
 }
