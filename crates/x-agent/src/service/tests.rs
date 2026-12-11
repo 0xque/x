@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 mod local_timers;
 mod mixed_graphs;
 mod native_sequence;
+#[cfg(target_os = "linux")]
+mod scoped_documents;
 
 #[derive(Default)]
 struct FakeStt {

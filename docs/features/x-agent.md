@@ -1450,6 +1450,30 @@ launch/focus/move operations, numbered workspace switching and ordered
 registered browser/system steps; unsupported dependency shapes fail closed
 rather than being approximated.
 
+### Review documents in Downloads and Documents
+
+In Linux Actions, enter one of these commands and approve the exact folder
+or documents shown in the review.
+
+- `list documents in Downloads folder "Intake"`
+- `checksum document "report.pdf" in Downloads folder "Intake"`
+- `verify document "report.pdf" in Downloads against SHA-256 <64 hex characters>`
+- `compare document "report.pdf" in Downloads with "copy.pdf" in Documents folder "Review"`
+
+Use `Downloads` or `Documents`, optionally followed by one named child
+folder. Quote filenames and child-folder names. The same phrases work with
+`hex agent say`, then `hex agent approve <task-id>` and `hex agent status`.
+X lists names and sizes or reports the checksum or comparison. Raw document
+contents stay out of the result. These commands are read-only and require
+approval even in Autonomous mode.
+
+The supported types are PDF, TXT, Markdown and CSV. Byte checks refuse
+symlinks, hard-linked and executable files, and paths crossing a mount
+inside the scope. They read up to 16 MiB per file. Listing omits unsupported
+entries, looks at at most 512 immediate entries and returns up to 40
+eligible documents. X asks for a smaller folder if either limit would
+truncate the result.
+
 ### Scoped recent-file dependencies
 
 The bounded local phrase "open the PDF I downloaded yesterday" is implemented as

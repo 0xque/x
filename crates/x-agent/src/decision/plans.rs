@@ -32,6 +32,9 @@ pub(super) fn build_with(
     if tools::is_timer_request(&content) {
         return Err("Timers and reminders are handled only by the local Actions service".into());
     }
+    if tools::is_document_request(&content) {
+        return Err("Document checks require a directly reviewed local Actions command".into());
+    }
     if let Some(actions) = rules(&content) {
         return validated(actions).map(Proposals::Rules);
     }

@@ -460,6 +460,21 @@ whole write. Receipts that elapsed after review stay unseen. Old receipts
 reported through the activity feed enter the inbox as unseen. The bounded
 store can reclaim seen receipts to make room for a new timer.
 
+### Reviewed local document checks
+
+`files.list_documents`, `files.checksum_document`, `files.verify_document`
+and `files.compare_documents` require direct, approved local Actions.
+Linux can bind an exact Downloads or Documents folder, one optional child
+folder, and the named ordinary files. The review holds descriptors and
+rechecks the scope and identity before and after observation. Listings read
+bounded metadata. Byte checks use bounded reads, report hashes or equality,
+and do not include raw file contents in the result.
+
+The Linux implementation requires kernel support for `openat2` and procfs.
+It rejects symbolic links, mount crossings, hard-linked files and nonregular
+or executable files. The other platform adapters report the feature
+unavailable. The existing recent-file discovery and opener keep their scope.
+
 ### Scheduled local reminders
 
 `reminder.schedule`, `reminder.reschedule` and `reminder.cancel` require an

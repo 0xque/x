@@ -18,6 +18,7 @@ pub mod decider;
 pub mod decision;
 mod decision_computer;
 pub mod desktop;
+pub mod documents;
 pub mod edit;
 pub mod github_publish;
 pub mod github_read;

@@ -26,6 +26,7 @@ pub(super) struct ActionRequest {
     pub(super) action: Action,
     pub(super) close_target: Option<CloseTarget>,
     pub(super) timer_review: Option<super::timers::Review>,
+    pub(super) document_review: Option<crate::documents::Review>,
     pub(super) reference_expires: Option<std::time::Instant>,
 }
 
@@ -53,6 +54,7 @@ impl ActionRequest {
             }),
             close_target,
             timer_review: None,
+            document_review: None,
         }
     }
 
