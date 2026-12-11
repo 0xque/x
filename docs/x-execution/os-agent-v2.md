@@ -198,7 +198,7 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-012 | Owner-configured project task registry | Implemented on next stacked branch; execution intentionally not yet enabled | project_tasks.rs, registered project stable IDs, argv-only task presets, loopback readiness, owner task CLI controls | Registry persistence/security tests plus native CLI parser and full core/native gates | Task definitions reject shells, executable paths and non-loopback readiness; Decider/model cannot author argv. Supervised process execution is the next slice |
 | V2-013 | Supervised configured project task execution | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | project_processes.rs, DAG ProjectTask job, project_task_exec.rs, dedicated queue/start grants, project resource serialization | Real loopback server readiness, metadata/executable revalidation, cancellation-during-readiness process-group reap, service start/stop voice journey, scheduler serialization | Linux-only kernel TCP peer ownership and shared unreaped-leader process-group cleanup; other platforms are unavailable until equivalent proof exists. |
 | V2-014 | Verified project readiness → browser handoff | Published in stacked PR #255 from implementation commit `531c252894fa928e9d8bb06a394f2a26e913a93e` | internal browser.open_loopback, graph-only OpenProjectTaskEndpoint, shared typed Started output, exact live-process recheck | Real start→ready→browser service journey, stale/foreign output refusal, per-instance identity, fresh kernel TCP peer and HTTP proof at dispatch, strict loopback parser and remote-planner construction denial | Only explicit HTTP 127.0.0.1/::1 endpoints with ports; public URL policy remains unchanged; browser rendering is not claimed |
-| V2-015 | Reviewed GitHub pull-request publication | Implemented on next stacked branch; publication evidence recorded after gates | github_publish.rs, service/publication.rs, exact tested worktree review, generated non-force branch, GitHub account/remote/base binding, post-create PR identity verification | Spec/argv/URL validation, exact tested-artifact review, stale checkout refusal, cancellation and one-shot failure replay regressions, CLI parse coverage, full core/native gates | Creates one reviewed PR only; never merges/admin-pushes/force-pushes. Hosted CI inspection and natural-language end-to-end coding-to-PR orchestration remain subsequent slices |
+| V2-015 | Reviewed GitHub pull-request publication | Published in stacked PR #256; hardened publication transport under verification | github_publish.rs, github_publish/transport.rs, service/publication.rs, exact tested worktree review, generated non-force branch, GitHub account/remote/base binding, effective remote binding, isolated HTTPS push, exact PR identity read-back | Spec/argv/URL validation, exact tested-artifact review, stale checkout refusal, cancellation and one-shot failure replay regressions, CLI parse coverage, full core/native gates | Creates one reviewed PR only; never merges/admin-pushes/force-pushes. Hosted CI inspection and natural-language end-to-end coding-to-PR orchestration remain subsequent slices |
 
 ## Reproducible checks and evidence
 
@@ -312,6 +312,23 @@ harness guard retains the unreaped process leader through native group cleanup.
 Actual server and foreign socket fixtures exercise the kernel proof. macOS and
 Windows task-process execution are explicitly unavailable until native peer
 ownership is implemented. Process groups are not a security sandbox.
+
+### Reviewed publication boundary hardening (PR #256)
+
+The initial publication implementation exposed a Windows-only strict-Clippy
+regression (the test-injection setter was compiled on a platform without its
+service tests). It is now restricted to the test platforms that use it.
+Publication also verifies effective fetch/push routing, isolates the reviewed
+object store from all project and inherited Git push configuration, uses the
+fixed GitHub CLI credential helper without reading tokens, and pushes only
+the reviewed commit to a generated ref at the exact HTTPS repository. The
+branch is checked before and after the push. A fixed GitHub PR creation
+request and independent read-back bind author, both repositories, branches,
+commit, URL and number. Stop after a network write preserves observed facts
+and reports possible partial publication rather than implying no write occurred.
+Local fixture tests verify isolation, changed remote refusal and the one-shot
+review/cancellation boundary; a real authorized fixture-repository write
+remains an acceptance gate.
 
 ## Remaining roadmap and completion gates
 

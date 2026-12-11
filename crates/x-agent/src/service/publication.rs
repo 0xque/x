@@ -34,8 +34,14 @@ impl Pending {
 }
 
 fn scope(pending: &Pending) -> Result<Scope, String> {
-    let intent = serde_json::to_string(&pending.spec)
-        .map_err(|_| "Could not bind the reviewed GitHub publication")?;
+    let intent = serde_json::to_string(&serde_json::json!({
+        "spec": pending.spec,
+        "project": pending.project,
+        "remote": pending.remote,
+        "base_commit": pending.base_commit,
+        "test": pending.test,
+    }))
+    .map_err(|_| "Could not bind the reviewed GitHub publication")?;
     Ok(Scope::Task {
         project_id: pending.project.id,
         run_id: pending.run_id,
@@ -103,7 +109,7 @@ impl Service {
 
         let nonce = Uuid::new_v4().simple().to_string();
         let short_commit = commit.get(..8).ok_or("Artifact commit is invalid")?;
-        let branch = format!("x/{}-{}-{}", node_id, short_commit, &nonce[..8]);
+        let branch = format!("x/{}-{}-{}", node_id, short_commit, nonce);
         let spec = Spec {
             repository: repository.into(),
             account: account.into(),
@@ -127,11 +133,20 @@ impl Service {
         .validate()?;
 
         let description = format!(
-            "Publish reviewed commit {} to {}/{} as PR into {}",
+            "Publish {} to {}:{} into {} as {}",
             &commit[..12],
             repository,
             spec.branch,
-            spec.base
+            spec.base,
+            spec.account
+        );
+        let mut reviewed_step = step(
+            &description,
+            "network write: pushes one generated branch and creates one pull request; never merges",
+        );
+        reviewed_step.detail = format!(
+            "GitHub account: {}. Repository: {}. Remote: {}. Title: {}. Commit: {}. Passing suite: {:?}.",
+            spec.account, spec.repository, remote, spec.title, spec.commit, test.suite
         );
         let mut plan = task(
             {
@@ -143,10 +158,7 @@ impl Service {
                 state.serial
             },
             &description,
-            vec![step(
-                &description,
-                "network write: pushes one generated branch and creates one pull request; never merges",
-            )],
+            vec![reviewed_step],
             None,
         );
         plan.changed_files = Some(review.files.iter().map(|file| file.path.clone()).collect());
@@ -185,6 +197,7 @@ impl Service {
 
     pub(super) fn run_pull_request_publication(&self, pending: Pending, stop: &Cancellation) {
         self.set_step(0, "running");
+        let mut dispatched = false;
         let result = (|| -> Result<Published, String> {
             stop.check()?;
             let (review, project) = self.read_coding_worktree_review(
@@ -234,26 +247,29 @@ impl Service {
                 return Err("Stopped before GitHub publication".into());
             }
             grants.consume(&receipt, Permission::PublishPullRequest, &exact_scope)?;
-            // Once the network write begins, do not interrupt between branch push
-            // and PR creation. A partial branch is safer than a hidden retry.
+            // The publisher checks Stop between bounded network operations.
+            // An in-flight write cannot be undone, and must not be hidden.
+            stop.check()?;
+            dispatched = true;
             self.github_publisher
-                .publish(&review.path, &pending.remote, &pending.spec)
+                .publish(&review.path, &pending.remote, &pending.spec, stop)
         })();
 
         match result {
             Ok(published) => {
                 self.set_step(0, "done");
-                self.finish(
-                    Phase::Completed,
-                    None,
-                    Some(format!(
-                        "Created pull request {} for exact commit {}. No merge performed.",
-                        published.url, published.commit
-                    )),
-                    None,
-                );
+                self.finish_published(format!(
+                    "Created pull request {} for exact commit {}. No merge performed.{}",
+                    published.url,
+                    published.commit,
+                    if stop.requested() {
+                        " Stop was requested after dispatch; the observed PR already exists."
+                    } else {
+                        ""
+                    }
+                ));
             }
-            Err(_) if stop.requested() => {
+            Err(_) if stop.requested() && !dispatched => {
                 self.set_step(0, "cancelled");
                 self.finish(
                     Phase::Cancelled,
@@ -264,12 +280,16 @@ impl Service {
             }
             Err(error) => {
                 self.set_step(0, "failed");
-                self.finish(Phase::Failed, Some(error), None, None);
+                let summary = dispatched.then(|| format!(
+                    "Publication was dispatched and may be partial. Inspect https://github.com/{}/tree/{} for reviewed commit {} before deciding whether to retry. No automatic retry.",
+                    pending.spec.repository, pending.spec.branch, pending.spec.commit
+                ));
+                self.finish(Phase::Failed, Some(error), summary, None);
             }
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_github_publisher(
         &mut self,
         publisher: std::sync::Arc<dyn crate::github_publish::Publisher>,
