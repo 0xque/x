@@ -7,7 +7,9 @@ use std::fs;
 #[cfg(unix)]
 use std::io::{Read, Write};
 #[cfg(unix)]
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+#[cfg(all(test, unix))]
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 #[cfg(unix)]
