@@ -475,6 +475,11 @@ direct `hex agent reminder-inbox` read and acknowledge durable receipts
 through the same reviewed-cohort semantics as timers. Reminder expiry stays
 inside X. Installed desktop and physical input acceptance remain open.
 
+`reminder.snooze` takes a unique unseen receipt and a future instant.
+Approval moves the same ID from due to pending. The lock rechecks the
+receipt and refuses a new pending reminder with the same name. A previously
+reviewed acknowledgement cannot consume a snoozed receipt.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through

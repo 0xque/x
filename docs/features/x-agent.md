@@ -337,6 +337,10 @@ X saves the exact instant and lists saved reminder times in UTC.
   `hex agent status` shows the unseen count.
 - `mark due reminders seen` reviews and acknowledges the current due batch.
   A reminder that becomes due after that review stays unseen.
+- `snooze reminder Tea until 2027-01-20 19:30 +05:30` moves one unseen due
+  reminder back to the schedule after approval. The review shows its old
+  and new times. If the name matches several unseen due reminders, X asks
+  you to review the inbox.
 
 Reminders are one-shot and remain available after restart. Due reminders
 produce a count in X activity. X keeps the names in its local reminder
