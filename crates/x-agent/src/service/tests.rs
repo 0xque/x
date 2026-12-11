@@ -4328,8 +4328,6 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
  {
     use crate::project_tasks::Registry as ProjectTaskRegistry;
     use crate::projects::Registry as ProjectRegistry;
-    use std::net::TcpListener;
-
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     let support = temp.path().join("support");
@@ -4338,24 +4336,13 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
 
     let projects = ProjectRegistry::new(support.clone(), home.clone());
     let project = projects.register("Demo", root.to_str().unwrap()).unwrap().0;
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = crate::project_processes::test_readiness_port();
     ProjectTaskRegistry::new(support.clone(), home.clone())
         .set(
             &project.id.to_string(),
             "dev",
             "Development server",
-            vec![
-                "python3".into(),
-                "-m".into(),
-                "http.server".into(),
-                port.to_string(),
-                "--bind".into(),
-                "127.0.0.1".into(),
-            ],
+            crate::project_processes::test_sleep_argv(),
             Some(&format!("http://127.0.0.1:{port}/")),
         )
         .unwrap();
@@ -4378,7 +4365,7 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
     );
     assert_eq!(task.steps.len(), 1);
     assert!(task.steps[0].title.contains("Development server"));
-    assert!(task.steps[0].title.contains("python3"));
+    assert!(task.steps[0].title.contains("sleep"));
     assert!(foreground.launched.lock().unwrap().is_empty());
 
     service.approve(task.id).unwrap();
@@ -4411,8 +4398,6 @@ fn configured_project_task_voice_journey_waits_for_review_verifies_readiness_and
 fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() {
     use crate::project_tasks::Registry as ProjectTaskRegistry;
     use crate::projects::Registry as ProjectRegistry;
-    use std::net::TcpListener;
-
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     let support = temp.path().join("support");
@@ -4421,25 +4406,14 @@ fn configured_project_task_can_open_only_its_verified_owned_loopback_endpoint() 
 
     let projects = ProjectRegistry::new(support.clone(), home.clone());
     let project = projects.register("Demo", root.to_str().unwrap()).unwrap().0;
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = crate::project_processes::test_readiness_port();
     let readiness = format!("http://127.0.0.1:{port}/");
     ProjectTaskRegistry::new(support.clone(), home.clone())
         .set(
             &project.id.to_string(),
             "dev",
             "Development server",
-            vec![
-                "python3".into(),
-                "-m".into(),
-                "http.server".into(),
-                port.to_string(),
-                "--bind".into(),
-                "127.0.0.1".into(),
-            ],
+            crate::project_processes::test_sleep_argv(),
             Some(&readiness),
         )
         .unwrap();
