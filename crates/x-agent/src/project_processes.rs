@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::fs;
 #[cfg(unix)]
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::net::{IpAddr, SocketAddr, TcpStream};
 #[cfg(all(test, unix))]
 use std::net::TcpListener;
+#[cfg(unix)]
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 #[cfg(unix)]
