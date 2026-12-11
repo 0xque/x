@@ -299,7 +299,7 @@ impl Drop for ProjectTaskExecutor {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs;
@@ -326,7 +326,7 @@ mod tests {
                 &project.id.to_string(),
                 "dev",
                 "Development server",
-                crate::project_processes::test_sleep_argv(),
+                crate::project_processes::test_server_argv(port),
                 Some(&format!("http://127.0.0.1:{port}/")),
             )
             .unwrap();

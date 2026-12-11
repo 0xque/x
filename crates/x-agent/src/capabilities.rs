@@ -325,16 +325,17 @@ impl Capability {
                     }
                 }
                 Requirement::ProjectProcess => {
-                    #[cfg(unix)]
+                    #[cfg(target_os = "linux")]
                     let state = AvailabilityState::NeedsRuntime;
-                    #[cfg(not(unix))]
+                    #[cfg(not(target_os = "linux"))]
                     let state = AvailabilityState::Unavailable;
                     Availability {
                         state,
-                        reason: if cfg!(unix) {
-                            "owner-configured task, exact executable and loopback readiness are resolved at review".into()
+                        reason: if cfg!(target_os = "linux") {
+                            "owner-configured task, exact executable and Linux TCP peer ownership are checked".into()
                         } else {
-                            "owned long-running project process groups are not implemented on this platform".into()
+                            "verified project-task socket ownership is unavailable on this platform"
+                                .into()
                         },
                     }
                 }
@@ -1021,13 +1022,13 @@ registry! {
         outputs: &[Output { name: "launch", kind: OutputKind::LaunchReceipt, description: "Local browser opener dispatch; page rendering is not claimed" }],
         risk: Risk::Consequential,
         permissions: &[Requirement::ProjectProcess, Requirement::Launch],
-        platforms: ALL,
+        platforms: LIN,
         handler: Handler::WorkflowService,
         verification: Verification::DispatchOnly,
         cancellation: Cancellation::BeforeDispatch,
         timeout_secs: 8,
         undo: Undo::None,
-        preconditions: "A reviewed predecessor must still be the same X-owned ready project process when the endpoint is consumed.",
+        preconditions: "A reviewed predecessor must still prove the accepted TCP peer belongs to the same X-owned process group at dispatch.",
     };
     PROJECT_TASK_START: Action::ProjectTaskStart { .. } => Capability {
         id: "developer.project_task.start",
@@ -1039,7 +1040,7 @@ registry! {
         outputs: &[Output { name: "readiness", kind: OutputKind::LoopbackEndpoint, description: "Verified configured HTTP loopback readiness endpoint owned by the running task" }],
         risk: Risk::Consequential,
         permissions: &[Requirement::ProjectProcess],
-        platforms: LIN_MAC,
+        platforms: LIN,
         handler: Handler::WorkflowService,
         verification: Verification::SystemReadback,
         cancellation: Cancellation::Cooperative,
@@ -1057,7 +1058,7 @@ registry! {
         outputs: &[Output { name: "process", kind: OutputKind::SystemState, description: "Owned process group is no longer running" }],
         risk: Risk::Consequential,
         permissions: &[Requirement::ProjectProcess],
-        platforms: LIN_MAC,
+        platforms: LIN,
         handler: Handler::WorkflowService,
         verification: Verification::SystemReadback,
         cancellation: Cancellation::BeforeDispatch,

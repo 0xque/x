@@ -707,6 +707,7 @@ fn stale_project_task_output_cannot_open_a_loopback_endpoint() {
             task_id: "dev".into(),
             readiness: "http://127.0.0.1:34567/".into(),
             pid: 424242,
+            instance: Uuid::new_v4(),
         },
     );
     let manager = Arc::new(crate::project_processes::Manager::default());
