@@ -166,6 +166,7 @@ fn matches_imperative(command: &str, action: &Action) -> bool {
         ),
         (&["hide ", "tuck ", "minimize "][..], Op::Minimize),
         (&["maximize ", "maximise ", "fullscreen "][..], Op::Maximize),
+        (&["unmaximize ", "unmaximise "][..], Op::Unmaximize),
         (&["put ", "move "][..], Op::Move),
     ] {
         if starts(prefixes) {
@@ -232,6 +233,8 @@ fn supported_clause(text: &str) -> bool {
             "tuck ",
             "minimize ",
             "maximize ",
+            "unmaximize ",
+            "unmaximise ",
             "maximise ",
             "fullscreen ",
             "put ",
@@ -472,6 +475,8 @@ pub(super) fn window_offers(text: &str, entries: &[crate::wm::apps::Entry]) -> V
         ("minimize ", Op::Minimize),
         ("maximise ", Op::Maximize),
         ("maximize ", Op::Maximize),
+        ("unmaximize ", Op::Unmaximize),
+        ("unmaximise ", Op::Unmaximize),
         ("fullscreen ", Op::Maximize),
         ("bring ", Op::Focus),
         ("show ", Op::Focus),

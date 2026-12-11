@@ -129,7 +129,7 @@ impl Controller {
         let cap = match request.op {
             Op::Focus | Op::Back => Cap::Focus,
             Op::Move => Cap::MoveToWorkspace,
-            Op::Maximize => Cap::Maximize,
+            Op::Maximize | Op::Unmaximize => Cap::Maximize,
             Op::Minimize => Cap::Minimize,
             Op::Close => Cap::Close,
             _ => {

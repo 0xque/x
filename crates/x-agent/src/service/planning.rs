@@ -486,6 +486,7 @@ impl Service {
                                     | Op::Back
                                     | Op::Move
                                     | Op::Maximize
+                                    | Op::Unmaximize
                                     | Op::Minimize
                                     | Op::Close
                             );

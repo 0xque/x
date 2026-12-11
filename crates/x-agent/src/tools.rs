@@ -367,6 +367,7 @@ impl Action {
                         None => "Switch workspace (destination missing)".to_string(),
                     },
                     crate::wm::Op::Maximize => format!("Maximize {who}"),
+                    crate::wm::Op::Unmaximize => format!("Unmaximize {who}"),
                     crate::wm::Op::Minimize => format!("Minimize {who}"),
                     crate::wm::Op::Close => format!("Close {who}"),
                     crate::wm::Op::List => "List open windows".to_string(),
