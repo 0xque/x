@@ -249,6 +249,14 @@ workspace. It declines to restore minimized windows through this operation.
 “Undo that” re-maximizes the same window if its verified post-state is still
 current. Check the generated command catalog for backend availability.
 
+### Read battery status on Linux
+
+Say “battery status” in Actions mode. X reads each present system battery's
+charge percentage and state from the Linux kernel power supply class.
+It lists batteries individually, excludes devices marked as peripherals,
+and reports unavailable status when the kernel exposes no system battery.
+The command only reads those bounded attributes.
+
 ### Register a project
 
 ```sh

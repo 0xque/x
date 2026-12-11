@@ -273,6 +273,7 @@ pub enum Requirement {
     SystemAudio,
     SystemBrightness,
     SystemMedia,
+    SystemBattery,
     ScopedFiles,
     ProjectProcess,
     GitHubRead,
@@ -297,6 +298,9 @@ impl Action {
             Self::App { target } => format!("Open {target}"),
             Self::Screenshot { mode } => format!("Save {mode} screenshot locally"),
             Self::BrowserTab { op } => format!("Browser tab {op:?}"),
+            Self::System {
+                op: crate::sys::Op::BatteryStatus,
+            } => "Read battery status".into(),
             Self::System { op } => format!("System control {op:?}"),
             Self::Type { text } => format!("Type \"{text}\" into the focused window"),
             Self::Opencode => "Open OpenCode in a new temporary folder".to_string(),
