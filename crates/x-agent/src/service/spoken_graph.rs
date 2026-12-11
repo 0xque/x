@@ -47,6 +47,7 @@ fn registered_phrase(action: &Action, fallback: &str, browser: Option<&str>) -> 
             crate::sys::Op::SetMute(true) => "mute audio".into(),
             crate::sys::Op::SetMute(false) => "unmute audio".into(),
             crate::sys::Op::SetBrightness(level) => format!("brightness to {level}%"),
+            crate::sys::Op::BatteryStatus => "battery status".into(),
             crate::sys::Op::Play => "play music".into(),
             crate::sys::Op::Pause => "pause music".into(),
             crate::sys::Op::Next => "next track".into(),

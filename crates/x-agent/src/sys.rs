@@ -3,6 +3,9 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod battery;
+
 /// Only explicitly supported actions reach the operating system.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -10,6 +13,7 @@ pub enum Op {
     SetVolume(u8),
     SetMute(bool),
     SetBrightness(u8),
+    BatteryStatus,
     Play,
     Pause,
     Next,
@@ -318,8 +322,24 @@ pub fn recent_undo_available() -> bool {
     latest_undo_at().is_some_and(|at| at.elapsed() <= Duration::from_secs(8))
 }
 
+pub(crate) fn battery_status_available() -> bool {
+    read_battery_status().is_ok()
+}
+
+fn read_battery_status() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        battery::read()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Battery status is unavailable on this platform".into())
+    }
+}
+
 pub fn execute(op: Op, runner: &dyn Runner) -> Result<String, String> {
     match op {
+        Op::BatteryStatus => read_battery_status(),
         Op::SetVolume(level) if level <= 100 => {
             let (before, _) = volume(runner)?;
             set_volume(runner, level)?;
@@ -433,6 +453,10 @@ pub fn parse(text: &str) -> Option<Op> {
         return Some(Op::SetBrightness(pct));
     }
     Some(match clean.as_str() {
+        "battery status"
+        | "check battery status"
+        | "show battery status"
+        | "what is my battery percentage" => Op::BatteryStatus,
         "mute" | "mute audio" | "mute sound" => Op::SetMute(true),
         "unmute" | "unmute audio" | "unmute sound" => Op::SetMute(false),
         "pause music" | "pause media" | "pause playback" => Op::Pause,

@@ -307,6 +307,21 @@ impl Capability {
                 Requirement::SystemMedia => {
                     system_availability(&system_caps, SystemCapability::Media, "media")
                 }
+                Requirement::SystemBattery => {
+                    let available = crate::sys::battery_status_available();
+                    Availability {
+                        state: if available {
+                            AvailabilityState::Available
+                        } else {
+                            AvailabilityState::Unavailable
+                        },
+                        reason: if available {
+                            "readable Linux system battery detected".into()
+                        } else {
+                            "Linux did not report a readable system battery".into()
+                        },
+                    }
+                }
                 Requirement::ScopedFiles => {
                     let available = dirs::home_dir().is_some_and(|home| {
                         std::fs::symlink_metadata(home.join("Downloads")).is_ok_and(|metadata| {
@@ -629,6 +644,24 @@ registry! {
         timeout_secs: 4,
         undo: Undo::Conditional,
         preconditions: "brightnessctl and device permission are required on Linux.",
+    };
+    BATTERY: Action::System { op: Sys::BatteryStatus } => Capability {
+        id: "system.battery_status",
+        category: "System",
+        title: "Read battery status",
+        description: "Read the percentage and charge state of each present system battery.",
+        example: "battery status",
+        parameters: &[],
+        outputs: &[Output { name: "batteries", kind: OutputKind::SystemState, description: "Kernel-reported battery percentages and charge states" }],
+        risk: Risk::Safe,
+        permissions: &[Requirement::SystemBattery],
+        platforms: LIN,
+        handler: Handler::NativeAction,
+        verification: Verification::SystemReadback,
+        cancellation: Cancellation::BeforeDispatch,
+        timeout_secs: 4,
+        undo: Undo::None,
+        preconditions: "An ordinary Linux power_supply sysfs class with readable battery capacity is required.",
     };
     PLAY: Action::System { op: Sys::Play } => Capability {
         id: "media.play",
