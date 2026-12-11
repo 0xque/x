@@ -130,6 +130,7 @@ impl Controller {
             Op::Focus | Op::Back => Cap::Focus,
             Op::Move => Cap::MoveToWorkspace,
             Op::Maximize | Op::Unmaximize => Cap::Maximize,
+            Op::Fullscreen | Op::ExitFullscreen => Cap::Fullscreen,
             Op::Minimize => Cap::Minimize,
             Op::Close => Cap::Close,
             _ => {

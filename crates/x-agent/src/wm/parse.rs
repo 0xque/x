@@ -123,6 +123,8 @@ pub fn parse_with(text: &str, entries: &[Entry]) -> Option<Request> {
 
 fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
     match text {
+        "fullscreen" | "enter fullscreen" => return req(Op::Fullscreen, Target::default(), None),
+        "exit fullscreen" => return req(Op::ExitFullscreen, Target::default(), None),
         "undo" | "undo that" | "undo it" => return req(Op::Undo, Target::default(), None),
         "show my open windows"
         | "show open windows"
@@ -193,7 +195,9 @@ fn parse_normalized(text: &str, entries: &[Entry]) -> Option<Request> {
         ("maximize", Op::Maximize),
         ("unmaximize", Op::Unmaximize),
         ("unmaximise", Op::Unmaximize),
-        ("fullscreen", Op::Maximize),
+        ("fullscreen", Op::Fullscreen),
+        ("enter fullscreen", Op::Fullscreen),
+        ("exit fullscreen", Op::ExitFullscreen),
         ("close", Op::Close),
         ("quit", Op::Close),
         ("exit", Op::Close),

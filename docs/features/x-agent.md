@@ -249,6 +249,18 @@ workspace. It declines to restore minimized windows through this operation.
 “Undo that” re-maximizes the same window if its verified post-state is still
 current. Check the generated command catalog for backend availability.
 
+### Enter or exit window fullscreen
+
+In Actions mode, say “fullscreen this window”, “fullscreen Firefox” or
+“exit fullscreen”. X11 uses the window manager's advertised fullscreen state
+independently of maximize. Sway and i3 use workspace fullscreen. X asks which
+window when multiple windows match and none has focus. It verifies the chosen
+window's state and workspace before reporting completion. “Undo that” rechecks the same window
+and only restores it if the fullscreen state and workspace still match.
+On Sway and i3, X declines global fullscreen changes and refuses to replace
+another fullscreen container on the workspace. The command catalog shows
+whether your backend advertises fullscreen.
+
 ### Read battery status on Linux
 
 Say “battery status” in Actions mode. X reads each present system battery's

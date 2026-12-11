@@ -391,6 +391,21 @@ parser and handler now live in `src/control/cli/snippets.rs`. Together these
 changes clear both remaining 1,500-line code-shape failures using the existing
 thresholds.
 
+### Verified native fullscreen
+
+`window.fullscreen` and `window.exit_fullscreen` use the explicit Actions path
+and the existing exact-window review. Native readback checks identity, known
+fullscreen state and original workspace. Undo repeats those checks before
+restoring the previous state. X11 keeps fullscreen independent of maximize.
+The Sway/i3 adapter uses workspace fullscreen and refuses to replace another
+fullscreen container, including split containers or global fullscreen.
+Hyprland, KWin and Windows report these two operations as unsupported.
+
+The hosted smoke tests exercise the typed controller with real headless Sway
+and X11/Openbox. Service and adapter fixtures cover ambiguous approval, stale
+identity, unsupported states and an ineffective command. Installed desktop
+acceptance remains open.
+
 ### Continuation verification (2026-12-11)
 
 The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through
@@ -426,7 +441,7 @@ native verification steps.
 | 1. Safe input and bounded compound foundation | Raw final-transcript routing, incomplete-audio rejection, complete-plan choices and exact compound window binding are merged. Installed physical input acceptance remains open. |
 | 2. Registry and discoverability | The typed registry drives CLI and Quick discovery. The continuation has 41 entries, with runtime and platform availability reported separately. Expanded executable coverage remains open. |
 | 3. Dependency-aware spoken plans | Verified launch-to-window, recent-file-to-open and configured task-to-loopback flows are merged. Bounded conditions and broader dependency shapes remain open. |
-| 4. Native Linux operations | Verified unmaximize and Linux battery status are merged. Broader geometry, monitor/layout, per-device audio, power and network operations, and installed Hyprland acceptance, remain open. |
+| 4. Native Linux operations | Verified unmaximize, ordinary fullscreen and Linux battery status are implemented. Broader geometry, monitor/layout, per-device audio, power and network operations, and installed Hyprland acceptance, remain open. |
 | 5. Context, files and browser | Recent PDF lookup/open and exact named Downloads metadata discovery are merged. Broader authorized roots, reviewed file modifications, richer contextual references and verified browser interactions remain open. |
 | 6. Developer and GitHub workflow | Supervised project tasks, verified loopback handoff, reviewed artifact publication, exact-head CI and the spoken coding-to-PR journey are merged. Live OpenCode, installed voice, authorized fixture publication and broader developer services remain open. |
 | 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |

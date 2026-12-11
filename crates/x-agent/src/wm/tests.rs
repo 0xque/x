@@ -34,6 +34,7 @@ fn win(id: &str, class: &str, title: &str, ws: i64) -> WinInfo {
         place: Place::N(ws),
         minimized: false,
         maximized: false,
+        fullscreen: Some(false),
         recent: u32::MAX,
     }
 }
@@ -79,6 +80,7 @@ fn world(wins: Vec<WinInfo>) -> Fake {
             Cap::SwitchWorkspace,
             Cap::MoveToWorkspace,
             Cap::Maximize,
+            Cap::Fullscreen,
             Cap::Minimize,
             Cap::Close,
         ],
@@ -139,6 +141,11 @@ impl Backend for Fake {
             Cmd::Maximize { win, on } => {
                 if let Some(x) = w.wins.iter_mut().find(|x| x.id == *win) {
                     x.maximized = *on;
+                }
+            }
+            Cmd::Fullscreen { win, on, .. } => {
+                if let Some(x) = w.wins.iter_mut().find(|x| x.id == win.id) {
+                    x.fullscreen = Some(*on);
                 }
             }
             Cmd::Minimize { win } => {
@@ -456,7 +463,9 @@ fn natural_window_synonyms_preserve_catalog_target_validation() {
         ("shut the terminal", Op::Close),
         ("hide the terminal", Op::Minimize),
         ("tuck the terminal away", Op::Minimize),
-        ("fullscreen Firefox", Op::Maximize),
+        ("fullscreen Firefox", Op::Fullscreen),
+        ("enter fullscreen Firefox", Op::Fullscreen),
+        ("exit fullscreen Firefox", Op::ExitFullscreen),
         ("unmaximize Firefox", Op::Unmaximize),
         ("show Firefox", Op::Focus),
         ("bring the terminal to the front", Op::Focus),
@@ -630,6 +639,28 @@ fn live_sway() {
     controller.run(&request(Op::Undo, None)).unwrap();
     assert!(own_window(&controller).unwrap().maximized);
     controller.run(&request(Op::Focus, None)).unwrap();
+    assert_eq!(own_window(&controller).unwrap().fullscreen, Some(true));
+    assert!(
+        controller
+            .run(&p("exit fullscreen").unwrap())
+            .unwrap()
+            .undoable
+    );
+    assert_eq!(own_window(&controller).unwrap().fullscreen, Some(false));
+    let enter = p("fullscreen this window").unwrap();
+    let prepared = controller.prepare_window(&enter).unwrap();
+    assert!(
+        controller
+            .run_with_target(&enter, Some(&prepared))
+            .unwrap()
+            .undoable
+    );
+    let window = own_window(&controller).unwrap();
+    assert!(window.same_identity(&original));
+    assert_eq!(window.place, original.place);
+    assert_eq!(window.fullscreen, Some(true));
+    ask(&mut controller, "undo").unwrap();
+    assert_eq!(own_window(&controller).unwrap().fullscreen, Some(false));
     controller.run(&request(Op::Close, None)).unwrap();
     assert!(own_window(&controller).is_none());
     let _ = foot.kill();
@@ -703,6 +734,73 @@ fn unmaximize_requires_native_readback_and_refuses_stale_undo() {
         state.wins[0].workspace = 2;
         state.wins[0].place = Place::N(2);
     }
+    assert!(matches!(
+        ask(&mut controller, "undo"),
+        Err(WmError::StaleUndo(_))
+    ));
+    assert_eq!(fake.0.lock().unwrap().log.len(), 2);
+}
+
+#[test]
+fn fullscreen_choice_noop_and_undo_keep_the_exact_window() {
+    let (mut controller, fake) = setup();
+    let request = p("fullscreen Firefox").unwrap();
+    fake.0.lock().unwrap().focus = Some("0x2".into());
+    let err = controller.run(&request).unwrap_err();
+    assert!(matches!(err, WmError::Ambiguous(_)));
+    assert!(fake.0.lock().unwrap().log.is_empty());
+    fake.0.lock().unwrap().wins.swap(0, 2);
+    assert!(controller.choose(1).unwrap().undoable);
+    let state = fake.windows().unwrap();
+    let chosen = state.iter().find(|w| w.id == "0x1").unwrap();
+    assert_eq!(chosen.fullscreen, Some(true));
+    assert!(!chosen.maximized);
+    assert_eq!(
+        state.iter().find(|w| w.id == "0x3").unwrap().fullscreen,
+        Some(false)
+    );
+
+    fake.0.lock().unwrap().focus = Some("0x1".into());
+    assert!(!ask(&mut controller, "fullscreen this").unwrap().undoable);
+    assert!(ask(&mut controller, "exit fullscreen").unwrap().undoable);
+    ask(&mut controller, "undo").unwrap();
+    assert_eq!(
+        fake.windows()
+            .unwrap()
+            .iter()
+            .find(|w| w.id == "0x1")
+            .unwrap()
+            .fullscreen,
+        Some(true)
+    );
+}
+
+#[test]
+fn fullscreen_refuses_unknown_unverified_and_stale_state() {
+    let (mut controller, fake) = setup();
+    let request = p("fullscreen this window").unwrap();
+    fake.0.lock().unwrap().wins[0].fullscreen = None;
+    assert!(matches!(
+        controller.run(&request),
+        Err(WmError::Unsupported(_))
+    ));
+    assert!(fake.0.lock().unwrap().log.is_empty());
+    {
+        let mut state = fake.0.lock().unwrap();
+        state.wins[0].fullscreen = Some(false);
+        state.reuse_identity_on_command = true;
+    }
+    assert!(matches!(
+        controller.run(&request),
+        Err(WmError::Unverified(_))
+    ));
+    assert!(matches!(
+        ask(&mut controller, "undo"),
+        Err(WmError::NothingToUndo)
+    ));
+    fake.0.lock().unwrap().reuse_identity_on_command = false;
+    ask(&mut controller, "exit fullscreen this").unwrap();
+    fake.0.lock().unwrap().wins[0].fullscreen = Some(true);
     assert!(matches!(
         ask(&mut controller, "undo"),
         Err(WmError::StaleUndo(_))

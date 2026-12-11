@@ -8,6 +8,7 @@ fn prepared_focus_move_and_previous_bind_exact_reviewed_identities() {
         "focus firefox 2",
         "move firefox 2 to workspace 3",
         "maximize firefox 2",
+        "fullscreen firefox 2",
         "minimize firefox 2",
     ] {
         let (mut controller, fake) = setup();
@@ -28,6 +29,7 @@ fn prepared_focus_move_and_previous_bind_exact_reviewed_identities() {
                     Cmd::Focus(id) | Cmd::Close(id) => id == "0x3",
                     Cmd::Move { win, .. } | Cmd::Maximize { win, .. } | Cmd::Minimize { win } =>
                         win == "0x3",
+                    Cmd::Fullscreen { win, .. } => win.id == "0x3",
                     Cmd::Workspace(_) => false,
                 })
         );

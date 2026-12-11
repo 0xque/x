@@ -56,6 +56,7 @@ fn parse(client: &serde_json::Value) -> Option<WinInfo> {
         place: place_of(ws),
         minimized,
         maximized: client.get("fullscreen").and_then(|v| v.as_i64()) == Some(1),
+        fullscreen: None,
         recent: client
             .get("focusHistoryID")
             .and_then(|v| v.as_u64())
@@ -197,6 +198,9 @@ impl Backend for Hypr {
                     None,
                 )
             }
+            Cmd::Fullscreen { .. } => Err(WmError::Unsupported(
+                "Ordinary window fullscreen is unavailable on this adapter".into(),
+            )),
             Cmd::Close(id) => {
                 let id = valid_id(id)?;
                 dispatch(

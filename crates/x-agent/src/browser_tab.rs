@@ -124,6 +124,7 @@ mod tests {
                 place: wm::Place::N(1),
                 minimized: false,
                 maximized: false,
+                fullscreen: None,
                 recent: 0,
             };
             View {

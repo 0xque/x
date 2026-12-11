@@ -15,12 +15,13 @@ use super::win11::Win11;
 use super::x11::X11;
 use super::{Backend, Cap};
 
-const CAPABILITIES: [Cap; 7] = [
+const CAPABILITIES: [Cap; 8] = [
     Cap::List,
     Cap::Focus,
     Cap::SwitchWorkspace,
     Cap::MoveToWorkspace,
     Cap::Maximize,
+    Cap::Fullscreen,
     Cap::Minimize,
     Cap::Close,
 ];
@@ -480,6 +481,7 @@ impl Doctor {
                 Cap::SwitchWorkspace => "Switch workspace",
                 Cap::MoveToWorkspace => "Move windows to workspace",
                 Cap::Maximize => "Maximize windows",
+                Cap::Fullscreen => "Enter and exit window fullscreen",
                 Cap::Minimize => "Minimize windows",
                 Cap::Close => "Close windows",
             };

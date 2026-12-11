@@ -62,6 +62,8 @@ pub struct WinInfo {
     pub place: Place,
     pub minimized: bool,
     pub maximized: bool,
+    /// Ordinary fullscreen state, if the adapter can reliably read and restore it.
+    pub fullscreen: Option<bool>,
     /// 0 is the window used most recently, larger is older; `u32::MAX` when unknown.
     pub recent: u32,
 }
@@ -92,6 +94,7 @@ pub enum Cap {
     SwitchWorkspace,
     MoveToWorkspace,
     Maximize,
+    Fullscreen,
     Minimize,
     Close,
 }
@@ -101,9 +104,22 @@ pub enum Cap {
 pub enum Cmd {
     Focus(String),
     Workspace(i64),
-    Move { win: String, to: Place },
-    Maximize { win: String, on: bool },
-    Minimize { win: String },
+    Move {
+        win: String,
+        to: Place,
+    },
+    Maximize {
+        win: String,
+        on: bool,
+    },
+    Fullscreen {
+        win: crate::context::WindowRef,
+        workspace: i64,
+        on: bool,
+    },
+    Minimize {
+        win: String,
+    },
     Close(String),
 }
 
@@ -114,6 +130,7 @@ impl Cmd {
             Self::Workspace(_) => Cap::SwitchWorkspace,
             Self::Move { .. } => Cap::MoveToWorkspace,
             Self::Maximize { .. } => Cap::Maximize,
+            Self::Fullscreen { .. } => Cap::Fullscreen,
             Self::Minimize { .. } => Cap::Minimize,
             Self::Close(_) => Cap::Close,
         }
@@ -200,6 +217,9 @@ pub enum Op {
     Workspace,
     Maximize,
     Unmaximize,
+    Fullscreen,
+    #[serde(rename = "exit_fullscreen")]
+    ExitFullscreen,
     Minimize,
     Close,
     List,
@@ -303,11 +323,20 @@ pub struct View {
     pub caps: Vec<Cap>,
 }
 
+fn fullscreen_command(win: &WinInfo, on: bool) -> Cmd {
+    Cmd::Fullscreen {
+        win: win.into(),
+        workspace: win.workspace,
+        on,
+    }
+}
+
 enum Undo {
     Workspace(i64),
     Focus(WinInfo),
     Move(WinInfo),
     Maximize(WinInfo),
+    Fullscreen(WinInfo, bool),
     Minimize(WinInfo),
 }
 
@@ -315,7 +344,11 @@ impl Undo {
     fn win(&self) -> Option<&WinInfo> {
         match self {
             Self::Workspace(_) => None,
-            Self::Focus(w) | Self::Move(w) | Self::Maximize(w) | Self::Minimize(w) => Some(w),
+            Self::Focus(w)
+            | Self::Move(w)
+            | Self::Maximize(w)
+            | Self::Fullscreen(w, _)
+            | Self::Minimize(w) => Some(w),
         }
     }
 }
@@ -487,14 +520,19 @@ impl Controller {
                     let ws = self.target_ws(req.ws.as_ref())?;
                     self.move_to(&win, ws)
                 }
-                Op::Maximize | Op::Unmaximize => {
+                Op::Maximize | Op::Unmaximize | Op::Fullscreen | Op::ExitFullscreen => {
                     let win = match prepared {
                         Some(target) => {
                             self.prepared_window(target, &all, focused.as_ref(), false)?
                         }
                         None => self.resolve(&req.target, &all, focused.as_ref(), false)?,
                     };
-                    self.set_maximized(&win, req.op == Op::Maximize)
+                    match req.op {
+                        Op::Fullscreen | Op::ExitFullscreen => {
+                            self.set_fullscreen(&win, req.op == Op::Fullscreen)
+                        }
+                        _ => self.set_maximized(&win, req.op == Op::Maximize),
+                    }
                 }
                 Op::Minimize => {
                     let win = match prepared {
@@ -576,6 +614,9 @@ impl Controller {
             }
             Op::Maximize | Op::Unmaximize => {
                 self.set_maximized(&win, pending.request.op == Op::Maximize)
+            }
+            Op::Fullscreen | Op::ExitFullscreen => {
+                self.set_fullscreen(&win, pending.request.op == Op::Fullscreen)
             }
             Op::Minimize => self.minimize(&win),
             Op::Close => self.close(&win),
@@ -847,6 +888,48 @@ impl Controller {
         })
     }
 
+    fn set_fullscreen(&mut self, win: &WinInfo, on: bool) -> Result<Outcome, WmError> {
+        let Some(before) = win
+            .fullscreen
+            .filter(|_| !win.minimized && win.workspace > 0)
+        else {
+            return Err(WmError::Unsupported(
+                "Select a window on a numbered workspace with a known fullscreen state".into(),
+            ));
+        };
+        if before == on {
+            self.require(&fullscreen_command(win, on))?;
+            let state = if on {
+                "already fullscreen"
+            } else {
+                "already out of fullscreen"
+            };
+            return Ok(done(format!("{} is {state}", label(win)), false));
+        }
+        self.apply_fullscreen(win, on)?;
+        self.push(Undo::Fullscreen(win.clone(), on));
+        let action = if on {
+            "Entered fullscreen for"
+        } else {
+            "Exited fullscreen for"
+        };
+        Ok(done(format!("{action} {}", label(win)), true))
+    }
+
+    fn apply_fullscreen(&self, win: &WinInfo, on: bool) -> Result<(), WmError> {
+        let cmd = fullscreen_command(win, on);
+        self.apply(&cmd, "Fullscreen change", |controller| {
+            controller.window(win).is_ok_and(|current| {
+                current.is_some_and(|current| {
+                    current.fullscreen == Some(on)
+                        && !current.minimized
+                        && current.place == win.place
+                        && current.workspace == win.workspace
+                })
+            })
+        })
+    }
+
     fn minimize(&mut self, win: &WinInfo) -> Result<Outcome, WmError> {
         let id = win.id.clone();
         self.apply(&Cmd::Minimize { win: id.clone() }, "Minimize", |c| {
@@ -932,6 +1015,20 @@ impl Controller {
                 }
                 self.apply_maximized(&current, old.maximized, "Restore window state")?;
                 format!("Restored {}", label(&old))
+            }
+            (Undo::Fullscreen(old, on), Some(current)) => {
+                if current.fullscreen != Some(on)
+                    || current.minimized
+                    || current.place != old.place
+                    || current.workspace != old.workspace
+                {
+                    return Err(WmError::StaleUndo(format!(
+                        "{} changed since the command",
+                        label(&old)
+                    )));
+                }
+                self.apply_fullscreen(&current, !on)?;
+                format!("Restored fullscreen state for {}", label(&old))
             }
             (Undo::Minimize(old), Some(_)) => {
                 self.backend.restore_minimized(&old)?;

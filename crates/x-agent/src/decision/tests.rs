@@ -84,7 +84,9 @@ fn loose_window_commands_offer_typed_desktop_actions_without_planner_json() {
         ("please hide spotify", Op::Minimize),
         ("tuck the terminal away", Op::Minimize),
         ("could you bring Spotify to the front", Op::Focus),
-        ("fullscreen Spotify", Op::Maximize),
+        ("fullscreen Spotify", Op::Fullscreen),
+        ("enter fullscreen Spotify", Op::Fullscreen),
+        ("exit fullscreen Spotify", Op::ExitFullscreen),
         ("put Spotify on workspace three", Op::Move),
     ] {
         let actions = window_offers(spoken, &catalog);

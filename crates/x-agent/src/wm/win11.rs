@@ -161,6 +161,7 @@ fn inspect(window: Hwnd) -> Option<WinInfo> {
         place: Place::N(0),
         minimized,
         maximized,
+        fullscreen: None,
         recent: u32::MAX,
     })
 }
@@ -266,6 +267,9 @@ impl Backend for Win11 {
                 unsafe { ShowWindow(window, SW_MINIMIZE) };
                 Ok(())
             }
+            Cmd::Fullscreen { .. } => Err(WmError::Unsupported(
+                "Ordinary window fullscreen is unavailable on this adapter".into(),
+            )),
             Cmd::Close(id) => {
                 let window = live_target(id)?;
                 if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {

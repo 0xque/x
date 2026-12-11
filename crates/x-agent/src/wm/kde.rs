@@ -82,6 +82,7 @@ output_result(JSON.stringify({
             workspace: d ? Number(d.x11DesktopNumber) : 0,
             minimized: Boolean(w.minimized),
             maximized: Number(w.maximizeMode) === 3,
+            fullscreen: None,
             recent: Math.max(0, stack.length - 1 - stack.indexOf(w))
         };
     }),
@@ -116,6 +117,7 @@ fn parse_window(row: &Value) -> Option<WinInfo> {
         place: Place::N(ws),
         minimized: row.get("minimized")?.as_bool()?,
         maximized: row.get("maximized")?.as_bool()?,
+        fullscreen: None,
         recent: u32::try_from(row.get("recent")?.as_u64()?).unwrap_or(u32::MAX),
     })
 }
@@ -156,6 +158,11 @@ fn request(cmd: &Cmd) -> Result<String, WmError> {
         Cmd::Workspace(_) => return Err(WmError::Unsupported("Desktop must be 1-10".into())),
         Cmd::Maximize { win, on } => (select(win)?, format!("target.setMaximize({}, {});", on, on)),
         Cmd::Minimize { win } => (select(win)?, "target.minimized = true;".to_string()),
+        Cmd::Fullscreen { .. } => {
+            return Err(WmError::Unsupported(
+                "Ordinary window fullscreen is unavailable on this adapter".into(),
+            ));
+        }
         Cmd::Close(id) => (select(id)?, "target.closeWindow();".to_string()),
     };
     // A no-op or an absent window must never be reported as success.
