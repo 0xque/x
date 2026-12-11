@@ -62,11 +62,24 @@ fn numeric(id: &str) -> Result<&str, WmError> {
     }
 }
 
-fn collect(node: &Value, ws: i64, out: &mut Vec<WinInfo>, focus: &mut Option<String>) {
+fn collect(
+    node: &Value,
+    ws: i64,
+    floating: Option<bool>,
+    out: &mut Vec<WinInfo>,
+    focus: &mut Option<String>,
+) {
     let ws = if node["type"] == "workspace" {
         node["num"].as_i64().unwrap_or(0).max(0)
     } else {
         ws
+    };
+    let floating = if matches!(node["type"].as_str(), Some("con" | "floating_con"))
+        && (node["fullscreen_mode"].as_i64() != Some(0) || node["sticky"] == true)
+    {
+        None
+    } else {
+        floating
     };
     let class = node["app_id"]
         .as_str()
@@ -98,12 +111,17 @@ fn collect(node: &Value, ws: i64, out: &mut Vec<WinInfo>, focus: &mut Option<Str
                 Some(1) => Some(true),
                 _ => None,
             },
+            floating,
             recent: u32::MAX,
         });
     }
-    for key in ["nodes", "floating_nodes"] {
+    // A leaf nested inside a floating group cannot safely change layers alone.
+    for (key, mode) in [
+        ("nodes", floating.filter(|floating| !floating)),
+        ("floating_nodes", floating.map(|_| true)),
+    ] {
         for child in node[key].as_array().into_iter().flatten() {
-            collect(child, ws, out, focus);
+            collect(child, ws, mode, out, focus);
         }
     }
 }
@@ -172,7 +190,7 @@ impl Backend for I3 {
     }
 
     fn caps(&self) -> Vec<Cap> {
-        vec![
+        let mut caps = vec![
             Cap::List,
             Cap::Focus,
             Cap::SwitchWorkspace,
@@ -180,18 +198,28 @@ impl Backend for I3 {
             Cap::Maximize,
             Cap::Fullscreen,
             Cap::Close,
-        ]
+        ];
+        if self.bin == "swaymsg" {
+            caps.push(Cap::Floating);
+        }
+        caps
     }
 
     fn windows(&self) -> Result<Vec<WinInfo>, WmError> {
         let mut out = Vec::new();
-        collect(&self.json("get_tree")?, 0, &mut out, &mut None);
+        collect(&self.json("get_tree")?, 0, Some(false), &mut out, &mut None);
         Ok(out)
     }
 
     fn focused(&self) -> Result<Option<String>, WmError> {
         let mut focus = None;
-        collect(&self.json("get_tree")?, 0, &mut Vec::new(), &mut focus);
+        collect(
+            &self.json("get_tree")?,
+            0,
+            Some(false),
+            &mut Vec::new(),
+            &mut focus,
+        );
         Ok(focus)
     }
 
@@ -207,6 +235,33 @@ impl Backend for I3 {
 
     fn workspace_for_switch(&self, destination: i64) -> Result<i64, WmError> {
         switch_source(&self.json("get_workspaces")?, destination)
+    }
+
+    fn check_before_dispatch(&self, cmd: &Cmd) -> Result<(), WmError> {
+        let Cmd::Floating { win, workspace, on } = cmd else {
+            return Ok(());
+        };
+        self.workspace_for_switch(*workspace)?;
+        let mut windows = Vec::new();
+        collect(
+            &self.json("get_tree")?,
+            0,
+            Some(false),
+            &mut windows,
+            &mut None,
+        );
+        if !windows.iter().any(|w| {
+            w.id == win.id
+                && w.pid == win.pid
+                && w.class == win.class
+                && w.workspace == *workspace
+                && w.floating == Some(!on)
+        }) {
+            return Err(WmError::NotFound(
+                "The window or its floating state changed".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn run(&self, cmd: &Cmd) -> Result<(), WmError> {
@@ -233,7 +288,7 @@ impl Backend for I3 {
                 let id = numeric(&win.id)?;
                 let tree = self.json("get_tree")?;
                 let mut windows = Vec::new();
-                collect(&tree, 0, &mut windows, &mut None);
+                collect(&tree, 0, Some(false), &mut windows, &mut None);
                 if !windows.iter().any(|w| {
                     w.id == win.id
                         && w.pid == win.pid
@@ -258,6 +313,14 @@ impl Backend for I3 {
                     if *on { "enable" } else { "disable" }
                 ))
             }
+            Cmd::Floating { win, on, .. } if self.bin == "swaymsg" => self.command(&format!(
+                "[con_id={}] floating {}",
+                numeric(&win.id)?,
+                if *on { "enable" } else { "disable" }
+            )),
+            Cmd::Floating { .. } => Err(WmError::Unsupported(
+                "This adapter cannot change window floating mode".into(),
+            )),
             Cmd::Close(id) => self.command(&format!("[con_id={}] kill", numeric(id)?)),
             Cmd::Minimize { .. } => {
                 Err(WmError::Backend(format!("{} has no minimize", self.label)))
@@ -292,6 +355,39 @@ mod tests {
     }
 
     #[test]
+    fn floating_readback_uses_tree_layers_and_excludes_grouped_or_fullscreen_windows() {
+        let window = |id, fullscreen_mode, sticky| {
+            serde_json::json!({
+                "type": "con", "id": id, "app_id": "foot", "pid": id, "sticky": sticky,
+                "fullscreen_mode": fullscreen_mode, "nodes": []
+            })
+        };
+        let tree = serde_json::json!({
+            "type": "workspace", "num": 1,
+            "nodes": [window(1, 0, false), window(2, 1, false), window(3, 0, true)],
+            "floating_nodes": [
+                window(4, 0, false),
+                {"type": "con", "id": 5, "fullscreen_mode": 0, "nodes": [window(6, 0, false)]}
+            ]
+        });
+        let mut windows = Vec::new();
+        collect(&tree, 0, Some(false), &mut windows, &mut None);
+        assert_eq!(
+            windows
+                .iter()
+                .map(|w| (w.id.as_str(), w.floating))
+                .collect::<Vec<_>>(),
+            [
+                ("1", Some(false)),
+                ("2", None),
+                ("3", None),
+                ("4", Some(true)),
+                ("6", None)
+            ]
+        );
+    }
+
+    #[test]
     fn fullscreen_guard_checks_split_containers_and_global_scope() {
         let mut tree = serde_json::json!({
             "type": "root", "nodes": [
@@ -323,7 +419,7 @@ mod tests {
             }]
         });
         let mut windows = Vec::new();
-        collect(&tree, 0, &mut windows, &mut None);
+        collect(&tree, 0, Some(false), &mut windows, &mut None);
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].id, "2");
         assert_eq!(windows[0].pid, 1234);

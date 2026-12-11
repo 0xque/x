@@ -131,6 +131,7 @@ impl Controller {
             Op::Move => Cap::MoveToWorkspace,
             Op::Maximize | Op::Unmaximize => Cap::Maximize,
             Op::Fullscreen | Op::ExitFullscreen => Cap::Fullscreen,
+            Op::Float | Op::Tile => Cap::Floating,
             Op::Minimize => Cap::Minimize,
             Op::Close => Cap::Close,
             _ => {
@@ -161,6 +162,13 @@ impl Controller {
         match result {
             Ok(window) => {
                 stable(&window)?;
+                if matches!(request.op, Op::Float | Op::Tile)
+                    && (window.floating.is_none()
+                        || window.minimized
+                        || !WORKSPACES.contains(&window.workspace))
+                {
+                    return Err(WmError::Unsupported("Select an ordinary window on a numbered workspace with a known floating state".into()));
+                }
                 Ok(WindowTarget::Exact(TargetIdentity {
                     backend: self.backend.name(),
                     window,

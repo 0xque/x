@@ -504,11 +504,13 @@ impl Service {
                                     | Op::Unmaximize
                                     | Op::Fullscreen
                                     | Op::ExitFullscreen
+                                    | Op::Float
+                                    | Op::Tile
                                     | Op::Minimize
                                     | Op::Close
                             );
-                            if compound && matches!(op, Op::Undo | Op::ReturnWorkspace) {
-                                return Err("Undo and workspace return need their own reviewed command".into());
+                            if compound && matches!(op, Op::Undo | Op::ReturnWorkspace | Op::Float | Op::Tile) {
+                                return Err("Undo, workspace return and floating-mode changes need their own reviewed commands".into());
                             }
                             if compound && needs_window && unobserved_window {
                                 return Err("A preceding launch or computer action has no verified window result. Use a saved workflow or issue the window command after it finishes. Nothing was run.".into());

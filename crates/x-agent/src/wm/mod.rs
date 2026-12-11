@@ -64,6 +64,8 @@ pub struct WinInfo {
     pub maximized: bool,
     /// Ordinary fullscreen state, if the adapter can reliably read and restore it.
     pub fullscreen: Option<bool>,
+    /// Known mode for a native window that can safely change layers.
+    pub floating: Option<bool>,
     /// 0 is the window used most recently, larger is older; `u32::MAX` when unknown.
     pub recent: u32,
 }
@@ -95,6 +97,7 @@ pub enum Cap {
     MoveToWorkspace,
     Maximize,
     Fullscreen,
+    Floating,
     Minimize,
     Close,
 }
@@ -117,6 +120,11 @@ pub enum Cmd {
         workspace: i64,
         on: bool,
     },
+    Floating {
+        win: crate::context::WindowRef,
+        workspace: i64,
+        on: bool,
+    },
     Minimize {
         win: String,
     },
@@ -131,6 +139,7 @@ impl Cmd {
             Self::Move { .. } => Cap::MoveToWorkspace,
             Self::Maximize { .. } => Cap::Maximize,
             Self::Fullscreen { .. } => Cap::Fullscreen,
+            Self::Floating { .. } => Cap::Floating,
             Self::Minimize { .. } => Cap::Minimize,
             Self::Close(_) => Cap::Close,
         }
@@ -151,6 +160,10 @@ pub trait Backend: Send {
     /// Observe the active workspace and reject ambiguous or unavailable destinations.
     fn workspace_for_switch(&self, _destination: i64) -> Result<i64, WmError> {
         self.workspace()
+    }
+    /// Read native preconditions so the controller can recheck Stop before dispatch.
+    fn check_before_dispatch(&self, _cmd: &Cmd) -> Result<(), WmError> {
+        Ok(())
     }
     fn run(&self, cmd: &Cmd) -> Result<(), WmError>;
     /// Restore a minimized window without fabricating a virtual-desktop index.
@@ -226,6 +239,8 @@ pub enum Op {
     Fullscreen,
     #[serde(rename = "exit_fullscreen")]
     ExitFullscreen,
+    Float,
+    Tile,
     Minimize,
     Close,
     List,
@@ -543,6 +558,23 @@ impl Controller {
                         _ => self.set_maximized(&win, req.op == Op::Maximize),
                     }
                 }
+                Op::Float | Op::Tile => {
+                    let win = match prepared {
+                        Some(target) => {
+                            self.prepared_window(target, &all, focused.as_ref(), false)?
+                        }
+                        None => self.resolve(&req.target, &all, focused.as_ref(), false)?,
+                    };
+                    if let Some(WindowTarget::Exact(expected)) = prepared
+                        && (expected.window.floating != win.floating
+                            || expected.window.place != win.place)
+                    {
+                        return Err(WmError::NotFound(
+                            "The reviewed window mode or workspace changed".into(),
+                        ));
+                    }
+                    self.set_floating(&win, req.op == Op::Float)
+                }
                 Op::Minimize => {
                     let win = match prepared {
                         Some(target) => {
@@ -627,6 +659,7 @@ impl Controller {
             Op::Fullscreen | Op::ExitFullscreen => {
                 self.set_fullscreen(&win, pending.request.op == Op::Fullscreen)
             }
+            Op::Float | Op::Tile => self.set_floating(&win, pending.request.op == Op::Float),
             Op::Minimize => self.minimize(&win),
             Op::Close => self.close(&win),
             _ => Err(WmError::Unsupported(
@@ -763,6 +796,8 @@ impl Controller {
     /// "ok" from the compositor proves nothing about the window.
     fn apply(&self, cmd: &Cmd, what: &str, check: impl Fn(&Self) -> bool) -> Result<(), WmError> {
         self.require(cmd)?;
+        self.check_operation_scope()?;
+        self.backend.check_before_dispatch(cmd)?;
         self.check_operation_scope()?;
         self.backend.run(cmd)?;
         for _ in 0..VERIFY_TRIES {
@@ -984,6 +1019,36 @@ impl Controller {
                 })
             })
         })
+    }
+
+    fn set_floating(&self, win: &WinInfo, on: bool) -> Result<Outcome, WmError> {
+        let cmd = Cmd::Floating {
+            win: win.into(),
+            workspace: win.workspace,
+            on,
+        };
+        self.require(&cmd)?;
+        let Some(before) = win
+            .floating
+            .filter(|_| !win.minimized && WORKSPACES.contains(&win.workspace))
+        else {
+            return Err(WmError::Unsupported(
+                "Select an ordinary window on a numbered workspace with a known floating state"
+                    .into(),
+            ));
+        };
+        let mode = if on { "floating" } else { "tiled" };
+        if before == on {
+            return Ok(done(format!("{} is already {mode}", label(win)), false));
+        }
+        self.apply(&cmd, "Window mode change", |controller| {
+            controller.window(win).is_ok_and(|current| {
+                current.is_some_and(|current| {
+                    current.floating == Some(on) && !current.minimized && current.place == win.place
+                })
+            })
+        })?;
+        Ok(done(format!("{} is now {mode}", label(win)), false))
     }
 
     fn minimize(&mut self, win: &WinInfo) -> Result<Outcome, WmError> {

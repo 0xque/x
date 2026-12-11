@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use super::*;
 
 pub(super) mod contract;
+mod floating;
 mod targets;
 mod workspaces;
 
@@ -19,6 +20,7 @@ struct World {
     probe_list: bool,
     disconnect_on_command: bool,
     reuse_identity_on_command: bool,
+    stop_on_floating_preflight: Option<crate::cancellation::Cancellation>,
     log: Vec<Cmd>,
 }
 
@@ -36,6 +38,7 @@ fn win(id: &str, class: &str, title: &str, ws: i64) -> WinInfo {
         minimized: false,
         maximized: false,
         fullscreen: Some(false),
+        floating: Some(false),
         recent: u32::MAX,
     }
 }
@@ -82,6 +85,7 @@ fn world(wins: Vec<WinInfo>) -> Fake {
             Cap::MoveToWorkspace,
             Cap::Maximize,
             Cap::Fullscreen,
+            Cap::Floating,
             Cap::Minimize,
             Cap::Close,
         ],
@@ -114,6 +118,15 @@ impl Backend for Fake {
     fn workspace(&self) -> Result<i64, WmError> {
         Ok(self.0.lock().unwrap().ws)
     }
+    fn check_before_dispatch(&self, cmd: &Cmd) -> Result<(), WmError> {
+        if matches!(cmd, Cmd::Floating { .. })
+            && let Some(stop) = self.0.lock().unwrap().stop_on_floating_preflight.as_ref()
+        {
+            stop.request();
+        }
+        Ok(())
+    }
+
     fn run(&self, cmd: &Cmd) -> Result<(), WmError> {
         let mut w = self.0.lock().unwrap();
         w.log.push(cmd.clone());
@@ -147,6 +160,11 @@ impl Backend for Fake {
             Cmd::Fullscreen { win, on, .. } => {
                 if let Some(x) = w.wins.iter_mut().find(|x| x.id == win.id) {
                     x.fullscreen = Some(*on);
+                }
+            }
+            Cmd::Floating { win, on, .. } => {
+                if let Some(x) = w.wins.iter_mut().find(|x| x.id == win.id) {
+                    x.floating = Some(*on);
                 }
             }
             Cmd::Minimize { win } => {
@@ -678,6 +696,17 @@ fn live_sway() {
     assert_eq!(window.fullscreen, Some(true));
     ask(&mut controller, "undo").unwrap();
     assert_eq!(own_window(&controller).unwrap().fullscreen, Some(false));
+    for (spoken, floating) in [("float this window", true), ("tile this window", false)] {
+        let request = p(spoken).unwrap();
+        let target = controller.prepare_window(&request).unwrap();
+        let result = controller.run_with_target(&request, Some(&target)).unwrap();
+        assert_eq!(result.effect, Effect::Confirmed);
+        assert!(!result.undoable);
+        let window = own_window(&controller).unwrap();
+        assert!(window.same_identity(&original));
+        assert_eq!(window.place, original.place);
+        assert_eq!(window.floating, Some(floating));
+    }
     controller.run(&request(Op::Close, None)).unwrap();
     assert!(own_window(&controller).is_none());
     let _ = foot.kill();

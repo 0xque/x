@@ -236,6 +236,7 @@ fn rig(op: Op) -> (Service, Arc<LauncherFixture>, Task, WindowQuestion) {
         minimized: false,
         maximized: false,
         fullscreen: Some(false),
+        floating: None,
         recent: u32::MAX,
     };
     let native = Native(Arc::new(Mutex::new(World {

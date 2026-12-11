@@ -383,6 +383,8 @@ impl Action {
                     crate::wm::Op::Unmaximize => format!("Unmaximize {who}"),
                     crate::wm::Op::Fullscreen => format!("Enter fullscreen for {who}"),
                     crate::wm::Op::ExitFullscreen => format!("Exit fullscreen for {who}"),
+                    crate::wm::Op::Float => format!("Float {who}"),
+                    crate::wm::Op::Tile => format!("Tile {who}"),
                     crate::wm::Op::Minimize => format!("Minimize {who}"),
                     crate::wm::Op::Close => format!("Close {who}"),
                     crate::wm::Op::List => "List open windows".to_string(),
