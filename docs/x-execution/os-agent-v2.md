@@ -165,7 +165,7 @@ milestone was committed as
 and published for review in [PR #250](https://github.com/0xque/x/pull/250).
 These references apply to V2-002 through V2-006. The published Git tree was
 verified against the tested local index (`b313634a2ec63bdeac7af8704a4a79d9280ced95`).
-The PR remains unmerged.
+The PR was open at the time of this initial implementation entry.
 
 This ledger records completed local checks and links ongoing native/hosted
 validation to the exact implementation revision. The PR's verification section
@@ -206,9 +206,9 @@ fix and passed afterward; its aggregate results are recorded below.
 | V2-020 | Verified window unmaximize | Implemented and merged in [#261](https://github.com/0xque/x/pull/261) | `wm/mod.rs`, `wm/targets.rs`, `service/planning.rs` and `window.unmaximize` | Exact identity and readback, stale undo and no-op fixtures. 838 library tests and one corpus test passed locally. | Tested head `55fe9e75b08ce27b01549ab5912536a23c7768a8`, merge `e51ce59d6737666c0510390c3a41c7b29f79420e`. Hosted Sway readback passed. Installed Hyprland acceptance remains pending. |
 | V2-021 | Restore the code-shape gate | Implemented and merged in [#262](https://github.com/0xque/x/pull/262) | `tools/rules.rs` from V2-019 and `src/control/cli/snippets.rs` | Existing code-shape gate passed. Isolated snippet command fixture verified stdin, JSON listing, confirmation and owner-only storage. | Initial native Compile found a missing agent-CLI trait import. The explicit import passed the fresh hosted checks. Tested head `bd7c10a258925ababfafa7b9d741a6d0fdd73d49`, merge `94370ec357b664cd6e108bff8caf823b8562c7fc`. |
 | V2-022 | Read-only Linux battery status | Implemented and merged in [#263](https://github.com/0xque/x/pull/263) | `sys/battery.rs`, `sys.rs` and `system.battery_status` route through the existing typed system executor | Fixtures cover multiple batteries, absent batteries, malformed values, peripheral scope and bounded reads. | Tested head `e454006971a99b01fe4ccd04013c38afeb217c1a`, merge `be2aeeb0ba066bb267e98fea5915736f09dd2374`. Physical laptop battery acceptance pending. [Linux kernel power supply class](https://docs.kernel.org/power/power_supply_class.html) |
-| V2-023 | Exact named download discovery | Published for verification in [#264](https://github.com/0xque/x/pull/264) | `recent_files.rs`, typed local planner, bounded reviewed desktop graph and `files.find_named_download` | Spoken service fixture checks explicit review and name/size output. File fixtures check ambiguity, symlinks, executables and scope. Malformed and compound requests bypass the remote planner. | Current head `0fbdac43d969c77de7405f248e6e6656efc603dc` routes the new internal step through Rune's read-only editor handling. Broader authorized roots and file modification operations remain pending. |
-| V2-024 | Conservative CI check aggregation | Published for verification in [#265](https://github.com/0xque/x/pull/265) | `github_read.rs` following V2-016 and V2-018 | A check set made up solely of skipped or neutral results is incomplete. At least one real success is required for passing. | Current head `f245d06aac4054fdc7aa8edbb27be6ec4894c234` carries the Rune fix. Exact-head read remains point in time. |
-| V2-025 | Restore embedded X Quick help in Nix packaging | Implemented on `fix/x-nix-embedded-help` | `nix/package.nix` includes the four documents already embedded by `quick/help.rs` | The older source projection reproduced all four missing-file compile errors. The corrected projection compiled and passed both Quick help tests. | [Full Linux run at the battery head](https://github.com/0xque/x/actions/runs/48783216950) exposed the inherited filter failure. The actual fixed Nix package build awaits hosted verification. |
+| V2-023 | Exact named download discovery | Implemented and merged in [#264](https://github.com/0xque/x/pull/264) | `recent_files.rs`, typed local planner, bounded reviewed desktop graph and `files.find_named_download` | Spoken service fixture checks explicit review and name/size output. File fixtures check ambiguity, symlinks, executables and scope. Malformed and compound requests bypass the remote planner. | Tested head `0fbdac43d969c77de7405f248e6e6656efc603dc`, merge `e7c51c2b081b841a5f8801045e28608aa2ed9a36`. The final head handles the internal step in Rune's read-only editor. Broader authorized roots and file modification operations remain pending. |
+| V2-024 | Conservative CI check aggregation | Implemented and merged in [#265](https://github.com/0xque/x/pull/265) | `github_read.rs` following V2-016 and V2-018 | A check set made up solely of skipped or neutral results is incomplete. At least one real success is required for passing. | Tested head `f245d06aac4054fdc7aa8edbb27be6ec4894c234`, merge `3cb4c663ed2d85fa8322d9e353f3ecbaa58f237d`. Exact-head read remains point in time. |
+| V2-025 | Restore embedded X Quick help in Nix packaging | Implemented and merged in [#266](https://github.com/0xque/x/pull/266) | `nix/package.nix` includes the four documents already embedded by `quick/help.rs` | The older source projection reproduced all four missing-file compile errors. The corrected projection compiled and passed both Quick help tests. | [Full Linux run at the battery head](https://github.com/0xque/x/actions/runs/48783216950) exposed the inherited filter failure. The corrected [full Linux run](https://github.com/0xque/x/actions/runs/48785338359) passed. Tested head `b9a2e577e6657f52cb298a901a957b0b3d697513`, merge `d2149a33befe64fd0031d4562c4a7b3749e28366`. |
 
 ## Reproducible checks and evidence
 
@@ -368,7 +368,7 @@ job skipped.
 
 The Cloud checkout independently passed workspace formatting, strict core
 Clippy and 832 library tests plus the corpus test at the #258 tree.
-Sixteen tests were ignored. The current merge tree's code-shape failures
+Sixteen tests were ignored. The #258 merge tree's code-shape failures
 are `crates/x-agent/src/tools.rs` and `src/control/cli.rs`; the older
 `src/app_settings.rs` location no longer exceeds the non-test ceiling.
 
@@ -391,20 +391,48 @@ parser and handler now live in `src/control/cli/snippets.rs`. Together these
 changes clear both remaining 1,500-line code-shape failures using the existing
 thresholds.
 
+### Continuation verification (2026-12-11)
+
+The ordinary merges of [#259](https://github.com/0xque/x/pull/259) through
+[#265](https://github.com/0xque/x/pull/265) preserved their tested source trees.
+Their exact published heads passed hosted Linux, macOS and Windows Compile
+and the macOS arm64 executable check. The hosted Linux Compile job includes
+real headless Sway and X11 control. #261's Sway test exercised the new
+unmaximize and undo. In #264 the Rune editor uses the existing read-only
+mapping for the new graph step.
+
+On #266 the full hosted Linux run passed 1,572 Hex tests, a virtual-microphone
+capture/inference/paste journey, native Wayland and X11 checks, strict
+test-target Clippy, 843 x-agent library tests plus the corpus test, and the
+installed Nix package test. The local v2 stack also passed the code-shape gate
+and strict offline x-agent checks from the Nix source projection.
+
+The generated catalog reported 41 entries on the final implementation.
+The Cloud checkout had 12 needing runtime, 1 needing permission, and 28
+unavailable with its current desktop and hardware. The [local Decider
+evaluation](decider-local-evaluation.md) records the held-out corpus, measured
+model results, inert fixture readback and exact repeat commands.
+
+The target laptop's installed application, Hyprland, physical microphone,
+battery hardware, local GPU performance, live OpenCode and authorized
+runtime GitHub fixture publication still require their own acceptance.
+The [installed-artifact QA checklist](../x-release-qa.md) defines the relevant
+native verification steps.
+
 ## Remaining roadmap and completion gates
 
 | Milestone | Deliverable and acceptance gate |
 |---|---|
-| 1. Safe input and bounded compound foundation | Current implementation PR: raw/final routing, incomplete-audio rejection, complete-plan choices and exact compound window binding; core/native regression gates |
-| 2. Registry and discoverability | Published as stacked PR #251: one typed metadata source for current executable Actions, conservative runtime availability, schemas, policy, verification/undo/cancellation/timeout metadata, CLI/Quick catalog and drift tests |
-| 3. Dependency-aware spoken plans | Launch→verified exact window→focus/move is published in PR #252, recent-file→exact FileKey→open in #253, and configured project task metadata in #254. The current stack implements reviewed project→configured task→verified loopback readiness→browser handoff. Remaining gate in this milestone is bounded conditions and broader typed dependency shapes |
-| 4. Native Linux operations | Monitor/geometry/layout, device-specific audio, power/network and broader media; exact adapter readback and disposable Hyprland acceptance |
-| 5. Context, files and browser | First scoped file reference is implemented: one Downloads PDF by local modification date, exact identity recheck, no content read, symlink/executable/ambiguity refusal. Remaining: broader scoped paths, reviewed file-change previews, richer recent references, accessible browser state and stale-field protection |
-| 6. Developer and GitHub workflow | Supervised tasks and verified loopback handoff (#255), reviewed publication (#256), exact-head CI inspection (#257) and the spoken coding-to-PR route (#258) are merged. V2-018 attaches one bounded CI readback to the spoken flow after verified PR creation. Remaining: live provider, installed voice and authorized real publication acceptance, plus broader developer intent grammar and service operations. |
+| 1. Safe input and bounded compound foundation | Raw final-transcript routing, incomplete-audio rejection, complete-plan choices and exact compound window binding are merged. Installed physical input acceptance remains open. |
+| 2. Registry and discoverability | The typed registry drives CLI and Quick discovery. The continuation has 41 entries, with runtime and platform availability reported separately. Expanded executable coverage remains open. |
+| 3. Dependency-aware spoken plans | Verified launch-to-window, recent-file-to-open and configured task-to-loopback flows are merged. Bounded conditions and broader dependency shapes remain open. |
+| 4. Native Linux operations | Verified unmaximize and Linux battery status are merged. Broader geometry, monitor/layout, per-device audio, power and network operations, and installed Hyprland acceptance, remain open. |
+| 5. Context, files and browser | Recent PDF lookup/open and exact named Downloads metadata discovery are merged. Broader authorized roots, reviewed file modifications, richer contextual references and verified browser interactions remain open. |
+| 6. Developer and GitHub workflow | Supervised project tasks, verified loopback handoff, reviewed artifact publication, exact-head CI and the spoken coding-to-PR journey are merged. Live OpenCode, installed voice, authorized fixture publication and broader developer services remain open. |
 | 7. Workflows and productivity | Typed custom parameters/conditions, timers/notes/focus sessions, local preferences and editing; persistence/recovery/undo tests |
 | 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
 | 9. Silent native interface | Talkback retired in milestone 2 stack; remaining work is default audio review, compact progress/approval/error surfaces, richer catalog/workflow/integration settings, keyboard/reduced-motion/accessibility and native goldens |
-| 10. Production hardening | V2-019 adds the paired local Decider comparison and fixture gate. Remaining acceptance includes measured models and footprint on target hardware, installed-artifact voice/desktop/provider journeys, packaging and release candidate; publication remains separately reviewed |
+| 10. Production hardening | A paired local Decider CPU evaluation, inert fixture gate and full hosted Linux/Nix package test passed. Measured target-hardware performance, physical input and a verified release candidate remain open. |
 
 Each milestone must contain executable changes and meaningful tests. Use focused
 or explicitly stacked PRs; preserve user changes and branch protections. The
