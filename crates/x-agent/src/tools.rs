@@ -12,7 +12,7 @@ pub const MAX_STEPS: usize = 5;
 const MAX_QUERY: usize = 300;
 
 mod outcome;
-mod sequence;
+pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
 
 /// Executable candidates per approved app alias (names looked up on PATH).
@@ -1296,18 +1296,24 @@ pub fn plan_rules(utterance: &str) -> Option<Vec<Action>> {
     }
     let mut actions = Vec::new();
     for part in &parts {
-        let mut next = parse_one(part)?;
-        if let Some(Action::App { target }) = actions.last()
-            && BROWSERS.contains(&target.as_str())
-            && let [Action::Search { browser, .. }] = next.as_mut_slice()
-            && browser.is_empty()
-        {
-            *browser = target.clone();
-            actions.pop();
-        }
-        actions.extend(next);
+        append_steps(&mut actions, parse_one(part)?);
     }
     Some(actions)
+}
+
+/// Preserve the browser destination when its launch is immediately followed by
+/// a search without an explicit browser. The search itself launches that browser;
+/// this does not resolve or bind a particular browser window.
+pub(crate) fn append_steps(actions: &mut Vec<Action>, mut next: Vec<Action>) {
+    if let Some(Action::App { target }) = actions.last()
+        && BROWSERS.contains(&target.as_str())
+        && let [Action::Search { browser, .. }] = next.as_mut_slice()
+        && browser.is_empty()
+    {
+        *browser = target.clone();
+        actions.pop();
+    }
+    actions.extend(next);
 }
 
 /// Parse untrusted planner JSON (`{"steps":[...]}` or `{"dictate":true}`) into a reply of

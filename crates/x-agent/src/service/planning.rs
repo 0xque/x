@@ -444,21 +444,60 @@ impl Service {
             if actions.iter().any(|a| matches!(a, Action::Computer { .. })) {
                 self.check_screen_may_leave()?;
             }
-            let standalone = actions.len() == 1;
+            let compound = actions.len() > 1;
+            let mut unobserved_window = false;
+            let mut changed_focus = false;
             actions
                 .into_iter()
                 .map(|action| {
                     let action = action.validate()?;
                     let target = match &action {
-                        Action::Window { op, target, ws } if standalone => {
-                            self.launcher.prepare_window(&crate::wm::Request {
+                        Action::Window { op, target, ws } => {
+                            use crate::wm::Op;
+                            let needs_window = matches!(
+                                op,
+                                Op::Focus
+                                    | Op::Back
+                                    | Op::Move
+                                    | Op::Maximize
+                                    | Op::Minimize
+                                    | Op::Close
+                            );
+                            if compound && *op == Op::Undo {
+                                return Err("Undo needs its own reviewed command".into());
+                            }
+                            if compound && needs_window && unobserved_window {
+                                return Err("A preceding launch or computer action has no verified window result. Use a saved workflow or issue the window command after it finishes. Nothing was run.".into());
+                            }
+                            if compound
+                                && needs_window
+                                && changed_focus
+                                && (target.app.is_empty() || *op == Op::Back)
+                            {
+                                return Err("A current or previous window after another window change is ambiguous. Name an existing window explicitly or use a saved workflow. Nothing was run.".into());
+                            }
+                            let prepared = self.launcher.prepare_window(&crate::wm::Request {
                                 op: op.clone(),
                                 target: target.clone(),
                                 ws: ws.clone(),
-                            })?
+                            })?;
+                            if compound
+                                && needs_window
+                                && !matches!(prepared, Some(crate::wm::WindowTarget::Exact(_)))
+                            {
+                                // The current question UI reviews one standalone operation.
+                                // Never let a compound sequence bypass its exact-target review.
+                                return Err("Every compound window operation needs one exact existing window. Resolve the window in a separate command first. Nothing was run.".into());
+                            }
+                            changed_focus |= !matches!(op, Op::List | Op::Keys);
+                            prepared
                         }
                         _ => None,
                     };
+                    unobserved_window |= action.launches_window()
+                        || matches!(action, Action::Computer { .. });
+                    changed_focus |= unobserved_window
+                        || matches!(action, Action::BrowserTab { .. });
                     Ok((action, target))
                 })
                 .collect::<Result<Vec<_>, String>>()?

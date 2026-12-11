@@ -1,5 +1,9 @@
 # Roadmap
 
+The current silent, voice-controlled OS agent request is tracked in the
+[X OS agent V2 implementation record](docs/x-execution/os-agent-v2.md), including
+the source audit, implementation ledger, tests and remaining milestones.
+
 See the [remaining X roadmap ledger](docs/x-execution/remaining-roadmap.md)
 for X development and acceptance.
 

@@ -531,18 +531,29 @@ pub fn intercept(mode: VoiceMode, text: &str) -> bool {
     if !crate::labs::x_agent() {
         return false;
     }
+    intercept_with(mode, text, plan_spoken, |text| {
+        match service().plan_smart(text.trim()) {
+            Ok(_) => true,
+            Err(error) if error == x_agent::tools::NOT_A_COMMAND => false,
+            Err(error) => {
+                service().emit("error", &error);
+                true
+            }
+        }
+    })
+}
+
+/// Explicit command routes consume their transcript even when planning fails.
+/// Only Smart's classifier and an untriggered Auto route may choose dictation.
+pub(crate) fn intercept_with(
+    mode: VoiceMode,
+    text: &str,
+    plan: impl FnOnce(Mode, &str),
+    smart: impl FnOnce(&str) -> bool,
+) -> bool {
     let (mode, command) = match mode {
         VoiceMode::Dictate => return false,
-        VoiceMode::Smart => {
-            return match service().plan_smart(text.trim()) {
-                Ok(_) => true,
-                Err(error) if error == x_agent::tools::NOT_A_COMMAND => false,
-                Err(error) => {
-                    service().emit("error", &error);
-                    true
-                }
-            };
-        }
+        VoiceMode::Smart => return smart(text),
         VoiceMode::Actions => (Mode::Actions, text.trim().to_string()),
         VoiceMode::Work => (Mode::Work, text.trim().to_string()),
         VoiceMode::Auto => match spoken_command(text) {
@@ -550,7 +561,8 @@ pub fn intercept(mode: VoiceMode, text: &str) -> bool {
             None => return false,
         },
     };
-    plan_spoken(mode, &command)
+    plan(mode, &command);
+    true
 }
 
 /// Raw references resolve only within the currently displayed task list.
@@ -569,10 +581,10 @@ fn follow_up_window_choice(text: &str) -> Option<Result<String, String>> {
         })
 }
 
-/// Plans a spoken command. True when X took it; false when it was not a command X knows
-/// (the caller then types it as dictation, or drops it when it was heard hands-free).
+/// Plans an explicit spoken command and reports failure visually. Unsupported
+/// instructions never become text in the foreground application.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn plan_spoken(mode: Mode, command: &str) -> bool {
+pub(crate) fn plan_spoken(mode: Mode, command: &str) {
     if mode == Mode::Actions
         && let Some(result) = follow_up_window_choice(command)
     {
@@ -580,7 +592,7 @@ pub(crate) fn plan_spoken(mode: Mode, command: &str) -> bool {
             Ok(message) => service().emit("result", &message),
             Err(error) => service().emit("error", &error),
         }
-        return true;
+        return;
     }
     // Only explicit Actions voice mode can feed the opt-in private correction
     // history. Never inspect dictation, Smart, Auto or hands-free audio.
@@ -595,21 +607,15 @@ pub(crate) fn plan_spoken(mode: Mode, command: &str) -> bool {
             if learn {
                 heard::record_success(&candidate);
             }
-            true
         }
         Err(error) if error.starts_with("Not understood") && mode == Mode::Actions => {
             if learn {
                 heard::record_miss(command);
             }
-            service().emit(
-                "info",
-                "Not a command X knows, so it was typed as dictation",
-            );
-            false
+            service().emit("error", &error);
         }
         Err(error) => {
             service().emit("error", &error);
-            true
         }
     }
 }
