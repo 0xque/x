@@ -475,6 +475,11 @@ It rejects symbolic links, mount crossings, hard-linked files and nonregular
 or executable files. The other platform adapters report the feature
 unavailable. The existing recent-file discovery and opener keep their scope.
 
+`files.compare_document_folders` binds both reviewed scopes and compares
+eligible names and byte sizes. Each bounded inventory is rechecked against
+the original folder and entry metadata before the result is presented.
+Use the separate byte comparison to check document contents.
+
 ### Scheduled local reminders
 
 `reminder.schedule`, `reminder.reschedule` and `reminder.cancel` require an

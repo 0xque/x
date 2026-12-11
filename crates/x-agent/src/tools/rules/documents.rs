@@ -48,6 +48,12 @@ pub(super) fn parse(text: &str) -> Option<Command> {
             file: document(file)?,
             expected: expected.trim().into(),
         }
+    } else if let Some(text) = strip(text, "compare document folders ") {
+        let (left, right) = split(text, " with ")?;
+        Command::CompareFolders {
+            left: folder(left)?,
+            right: folder(right)?,
+        }
     } else {
         let text = strip(text, "compare document ")?;
         let (left, right) = split(text, " with ")?;

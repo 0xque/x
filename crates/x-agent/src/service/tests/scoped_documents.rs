@@ -177,6 +177,8 @@ fn private_document_requests_never_reach_model_workflow_or_ambient() {
         r#"verify document "Private.txt" in Downloads against SHA-256 abc"#,
         r#"list documents in Projects"#,
         r#"list documents in Downloads folder ".hidden""#,
+        r#"open Firefox then compare document folders Downloads with Documents"#,
+        r#"compare document folders Downloads with Downloads"#,
     ] {
         assert!(!service.needs_model(text), "{text}");
         assert!(service.plan_smart(text).is_err(), "{text}");
@@ -201,4 +203,61 @@ fn private_document_requests_never_reach_model_workflow_or_ambient() {
     };
     assert!(workflow.validate(&std::env::temp_dir()).is_err());
     assert!(launcher.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn inventory_comparison_reports_scope_and_sizes_without_claiming_byte_equality() {
+    let (root, service, launcher) = fixture();
+    let first = root.path().join("Downloads/Intake");
+    let second = root.path().join("Documents/Review");
+    fs::write(first.join("one.pdf"), b"fixture").unwrap();
+    fs::write(first.join("shared.txt"), b"x").unwrap();
+    fs::write(second.join("shared.txt"), b"y").unwrap();
+    fs::write(first.join("changed.md"), b"short").unwrap();
+    fs::write(second.join("changed.md"), b"longer").unwrap();
+    let difference = observation(
+        &service,
+        r#"compare document folders Downloads folder "Intake" with Documents folder "Review""#,
+        "files.compare_document_folders",
+    );
+    assert!(difference.starts_with("Compared names and byte sizes only. 1 "));
+    assert!(difference.contains(r#"Only in "Downloads/Intake" · "one.pdf" · 7 bytes"#));
+    assert!(difference.contains(r#"Only in "Documents/Review" · "copy.txt" · 3 bytes"#));
+    assert!(difference.contains(
+        r#"Different sizes · "changed.md" · 5 bytes in the first folder, 6 bytes in the second"#
+    ));
+    assert!(!difference.contains("Byte-for-byte match"));
+    assert!(!difference.contains("fixture"));
+    let bytes = observation(
+        &service,
+        r#"compare document "shared.txt" in Downloads folder "Intake" with "shared.txt" in Documents folder "Review""#,
+        "files.compare_documents",
+    );
+    assert!(bytes.starts_with("Documents differ"));
+    assert!(launcher.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn folder_comparison_rechecks_both_folders_after_review() {
+    let (root, service, _) = fixture();
+    let task = service
+        .plan_spoken(
+            r#"compare document folders Downloads folder "Intake" with Documents folder "Review""#,
+            Mode::Actions,
+        )
+        .unwrap();
+    let scope = root.path().join("Documents/Review");
+    fs::rename(&scope, scope.with_file_name("Saved")).unwrap();
+    fs::create_dir(&scope).unwrap();
+    service.approve(task.id).unwrap();
+    let result = wait_for(&service, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(result.phase, Phase::Failed);
+    assert!(
+        result
+            .task
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("reviewed folder changed")
+    );
 }

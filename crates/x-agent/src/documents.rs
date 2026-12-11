@@ -108,6 +108,7 @@ pub enum Command {
     Checksum { file: Document },
     Verify { file: Document, expected: String },
     Compare { left: Document, right: Document },
+    CompareFolders { left: Folder, right: Folder },
 }
 
 impl Command {
@@ -132,6 +133,14 @@ impl Command {
                 }
                 Ok(())
             }
+            Self::CompareFolders { left, right } => {
+                left.validate()?;
+                right.validate()?;
+                if left == right {
+                    return Err("Choose two distinct folders to compare".into());
+                }
+                Ok(())
+            }
         }
     }
 
@@ -149,6 +158,11 @@ impl Command {
                     right.label()
                 )
             }
+            Self::CompareFolders { left, right } => format!(
+                "Compare document names and sizes in {:?} and {:?}",
+                left.relative(),
+                right.relative()
+            ),
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Resolve only the reviewed descendants of home and hold their descriptors.
 //! Files are opened for data only after review and an exact identity check.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read};
@@ -151,9 +152,9 @@ impl BoundFolder {
         Ok(())
     }
 
-    fn list(&self, stop: &Cancellation) -> Result<String, String> {
-        let before = Stamp::from(&metadata(&self.fd)?);
-        let mut lines = Vec::new();
+    fn inventory(&self, stop: &Cancellation) -> Result<Inventory, String> {
+        let folder_stamp = Stamp::from(&metadata(&self.fd)?);
+        let mut files = BTreeMap::new();
         let entries = fs::read_dir(proc_path(&self.fd))
             .map_err(|error| format!("Cannot read the reviewed folder: {error}"))?;
         for (index, entry) in entries.enumerate() {
@@ -177,8 +178,8 @@ impl BoundFolder {
             };
             let data = metadata(&file)?;
             if ordinary(&data) {
-                lines.push(format!("{name:?} · {} bytes", data.len()));
-                if lines.len() > MAX_RESULTS {
+                files.insert(name.to_owned(), Stamp::from(&data));
+                if files.len() > MAX_RESULTS {
                     return Err(
                         "This folder has more than 40 eligible documents. Choose a smaller folder."
                             .into(),
@@ -186,15 +187,84 @@ impl BoundFolder {
                 }
             }
         }
-        if Stamp::from(&metadata(&self.fd)?) != before {
-            return Err("The folder entries changed while listing. Review it again.".into());
-        }
-        lines.sort_unstable();
-        if lines.is_empty() {
-            return Ok("No eligible documents in the reviewed folder".into());
-        }
-        Ok(lines.join("\n"))
+        Ok(Inventory {
+            folder_stamp,
+            files,
+        })
     }
+}
+
+struct Inventory {
+    folder_stamp: Stamp,
+    files: BTreeMap<String, Stamp>,
+}
+
+impl Inventory {
+    fn check(&self, folder: &BoundFolder, home: &File, stop: &Cancellation) -> Result<(), String> {
+        for (name, stamp) in &self.files {
+            stop.check()?;
+            let file = metadata_at(&folder.fd, Path::new(name), libc::O_PATH)
+                .map_err(|error| format!("Cannot recheck a reviewed folder entry: {error}"))?;
+            if Stamp::from(&metadata(&file)?) != *stamp {
+                return Err("A document changed during inventory. Review the folder again.".into());
+            }
+        }
+        if Stamp::from(&metadata(&folder.fd)?) != self.folder_stamp {
+            return Err("The folder entries changed during inventory. Review it again.".into());
+        }
+        folder.check(home)
+    }
+
+    fn list(&self) -> String {
+        if self.files.is_empty() {
+            return "No eligible documents in the reviewed folder".into();
+        }
+        self.files
+            .iter()
+            .map(|(name, stamp)| format!("{name:?} · {} bytes", stamp.len))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn compare_inventories(left: &Inventory, right: &Inventory, folders: (&Folder, &Folder)) -> String {
+    let mut differences = Vec::new();
+    let mut same_size = 0;
+    let names = left
+        .files
+        .keys()
+        .chain(right.files.keys())
+        .collect::<BTreeSet<_>>();
+    for name in names {
+        match (left.files.get(name), right.files.get(name)) {
+            (Some(l), Some(r)) if l.len == r.len => same_size += 1,
+            (Some(l), Some(r)) => differences.push(format!(
+                "Different sizes · {name:?} · {} bytes in the first folder, {} bytes in the second",
+                l.len, r.len
+            )),
+            (Some(stamp), None) => differences.push(format!(
+                "Only in {:?} · {name:?} · {} bytes",
+                folders.0.relative(),
+                stamp.len
+            )),
+            (None, Some(stamp)) => differences.push(format!(
+                "Only in {:?} · {name:?} · {} bytes",
+                folders.1.relative(),
+                stamp.len
+            )),
+            (None, None) => unreachable!("each name came from at least one inventory"),
+        }
+    }
+    let mut result = format!(
+        "Compared names and byte sizes only. {same_size} eligible document name(s) have the same size."
+    );
+    if differences.is_empty() {
+        result.push_str("\nNo name or size differences among eligible documents.");
+    } else {
+        result.push('\n');
+        result.push_str(&differences.join("\n"));
+    }
+    result
 }
 
 fn ordinary(data: &Metadata) -> bool {
@@ -264,6 +334,10 @@ enum Plan {
         left: BoundFile,
         right: BoundFile,
     },
+    CompareFolders {
+        left: BoundFolder,
+        right: BoundFolder,
+    },
 }
 
 #[derive(Clone)]
@@ -290,6 +364,10 @@ impl Review {
                 left: BoundFile::bind(&home, left)?,
                 right: BoundFile::bind(&home, right)?,
             },
+            Command::CompareFolders { left, right } => Plan::CompareFolders {
+                left: BoundFolder::bind(&home, left)?,
+                right: BoundFolder::bind(&home, right)?,
+            },
         };
         Ok(Self {
             home: Arc::new(home),
@@ -311,9 +389,9 @@ impl Review {
         let result = match &self.plan {
             Plan::List(folder) => {
                 folder.check(&current)?;
-                let result = folder.list(stop)?;
-                folder.check(&self.current_home(home)?)?;
-                result
+                let inventory = folder.inventory(stop)?;
+                inventory.check(folder, &self.current_home(home)?, stop)?;
+                inventory.list()
             }
             Plan::Hash { file, expected } => {
                 file.check(&current)?;
@@ -347,6 +425,20 @@ impl Review {
                     "{result} · {} and {}",
                     left.target.label(),
                     right.target.label()
+                )
+            }
+            Plan::CompareFolders { left, right } => {
+                left.check(&current)?;
+                right.check(&current)?;
+                let left_inventory = left.inventory(stop)?;
+                let right_inventory = right.inventory(stop)?;
+                let current = self.current_home(home)?;
+                left_inventory.check(left, &current, stop)?;
+                right_inventory.check(right, &current, stop)?;
+                compare_inventories(
+                    &left_inventory,
+                    &right_inventory,
+                    (&left.target, &right.target),
                 )
             }
         };
@@ -538,6 +630,37 @@ mod tests {
                 .run(home.path(), &Cancellation::default())
                 .unwrap_err()
                 .contains("40 eligible")
+        );
+    }
+
+    #[test]
+    fn metadata_comparison_rechecks_file_changes_and_scan_budget() {
+        let (home, folder) = fixture();
+        let area = home.path().join(folder.relative());
+        let file = area.join("fixture.txt");
+        fs::write(&file, b"abc").unwrap();
+        let home_handle = home_fd(home.path()).unwrap();
+        let bound = BoundFolder::bind(&home_handle, &folder).unwrap();
+        let stop = Cancellation::default();
+        let inventory = bound.inventory(&stop).unwrap();
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode ^ 0o040)).unwrap();
+        assert!(
+            inventory
+                .check(&bound, &home_handle, &stop)
+                .unwrap_err()
+                .contains("document changed")
+        );
+
+        for index in 0..MAX_SCAN {
+            File::create(area.join(format!("ignored-{index}.dat"))).unwrap();
+        }
+        assert!(
+            bound
+                .inventory(&stop)
+                .err()
+                .unwrap()
+                .contains("512 entries")
         );
     }
 }
