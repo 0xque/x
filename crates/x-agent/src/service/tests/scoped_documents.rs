@@ -22,6 +22,13 @@ fn fixture() -> (tempfile::TempDir, Service, Arc<FakeLauncher>) {
 fn observation(service: &Service, spoken: &str, capability: &str) -> String {
     let task = service.plan_spoken(spoken, Mode::Actions).unwrap();
     assert_eq!(task.phase, Phase::AwaitingApproval);
+    let expected = match capability {
+        "files.list_documents" | "files.compare_document_folders" => {
+            "reads local file names and sizes"
+        }
+        _ => "reads approved local file bytes",
+    };
+    assert_eq!(task.steps[0].risk, expected);
     assert_eq!(
         task.steps[0].request.as_ref().unwrap().capability,
         capability

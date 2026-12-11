@@ -21,6 +21,10 @@ fn query_tail(query: &str) -> Option<&str> {
         .then(|| query[prefix.len()..].trim())
 }
 
+pub fn is_catalog_query(query: &str) -> bool {
+    query_tail(query).is_some()
+}
+
 pub fn catalog_page(query: &str, wanted_page: usize) -> Option<CatalogPage> {
     let tail = query_tail(query)?;
     if tail.is_empty() {

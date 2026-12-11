@@ -4,7 +4,7 @@
 use crate::tools;
 
 mod catalog;
-pub use catalog::{CatalogPage, catalog_page};
+pub use catalog::{CatalogPage, catalog_page, is_catalog_query};
 pub mod clipboard_history;
 pub mod clipboard_watch;
 mod colors;

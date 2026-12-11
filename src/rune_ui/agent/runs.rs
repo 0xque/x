@@ -2,7 +2,7 @@
 
 use rune::{El, col, row, text};
 
-use super::{step_glyph, task_label};
+use super::{review_status, task_label};
 use crate::agent_host;
 use crate::rune_ui::Ui;
 use crate::rune_ui::controls::{ButtonKind, DESCRIPTION, Paint, button};
@@ -162,16 +162,16 @@ pub(super) fn panel(p: Paint, snapshot: &Snapshot) -> El {
             );
         for (index, step) in run.task.steps.iter().enumerate() {
             let job = run.graph_jobs.get(index);
-            let title = format!("{} {}", step_glyph(&step.status), step.title);
+            let live_permission = run
+                .permission_waits
+                .iter()
+                .any(|review| review.step_index == index);
+            let label = review_status::label(step, run.task.phase, live_permission);
+            let title = format!("{} {}", label.glyph, step.title);
             let title = if job.is_some() {
                 title
             } else {
-                let status = if step.status == "waiting_for_permission" {
-                    "waiting for permission"
-                } else {
-                    &step.status
-                };
-                format!("{title} · {status}")
+                format!("{title} · {}", label.text)
             };
             let mut line = col()
                 .key(format!("background-step-{id}-{index}"))

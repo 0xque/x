@@ -93,6 +93,12 @@ unregistered executable action family.
 
 ### What execution results prove
 
+The task card separates a pending approval from a confirmed effect.
+Pending timer and reminder acknowledgement reviews show the exact receipt
+names, and reminder receipts include their due times. Discarded reviews
+hide that batch and remove the approval controls. A coding job whose renewed
+approval is no longer current has no renewal button.
+
 Actions retain typed native evidence through the service boundary. A launch or
 keyboard dispatch is `launched`; it does not prove that the requested page,
 field or application effect occurred. Native window, system and clipboard

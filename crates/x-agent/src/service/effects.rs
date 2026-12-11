@@ -36,11 +36,7 @@ impl Task {
         }
         let (mut confirmed, mut observed, mut launched, mut unknown) = (0, 0, 0, 0);
         for step in &self.steps {
-            match step
-                .execution
-                .as_ref()
-                .map(|result| result.clone().checked().state)
-            {
+            match step.execution.as_ref().map(ExecutionOutcome::checked_state) {
                 Some(EffectState::Confirmed) => confirmed += 1,
                 Some(EffectState::Observed) => observed += 1,
                 Some(EffectState::Launched) => launched += 1,

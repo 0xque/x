@@ -1,7 +1,7 @@
 //! The command catalog only browses executable descriptors and status.
 
 use ::x_agent::capabilities::{self, Availability};
-use ::x_agent::quick::{self, CatalogPage, Target};
+use ::x_agent::quick::{self, Target};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 
 use super::{ButtonKind, DESCRIPTION, Paint, Ui, button, section_label, tr};
@@ -61,7 +61,10 @@ pub(super) fn switch_button(p: Paint, showing_catalog: bool) -> El {
     )
 }
 
-pub(super) fn view(p: Paint, state: &State, page: CatalogPage) -> El {
+pub(super) fn view(p: Paint, state: &State, query: &str) -> Option<El> {
+    if !quick::is_catalog_query(query) {
+        return None;
+    }
     let mut content = col().key("quick-catalog").gap(8.0).child(section_label(
         p,
         "quick-catalog-title",
@@ -71,41 +74,46 @@ pub(super) fn view(p: Paint, state: &State, page: CatalogPage) -> El {
         && let Some(entry) = capabilities::by_id(selection.id)
     {
         let id = selection.id;
-        return content
-            .child(
-                text(entry.detail_with(&selection.availability))
-                    .key("quick-catalog-detail")
-                    .font(DESCRIPTION)
-                    .color(p.text())
-                    .wrap(),
-            )
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(button(
-                        p,
-                        "quick-catalog-results",
-                        tr("Back to results"),
-                        ButtonKind::Secondary,
-                        |ui: &mut Ui, _| ui.agent.quick_catalog.selection = None,
-                    ))
-                    .child(button(
-                        p,
-                        "quick-catalog-refresh",
-                        tr("Refresh availability"),
-                        ButtonKind::Secondary,
-                        move |ui: &mut Ui, _| open(ui, id),
-                    )),
-            );
+        return Some(
+            content
+                .child(
+                    text(entry.detail_with(&selection.availability))
+                        .key("quick-catalog-detail")
+                        .font(DESCRIPTION)
+                        .color(p.text())
+                        .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(button(
+                            p,
+                            "quick-catalog-results",
+                            tr("Back to results"),
+                            ButtonKind::Secondary,
+                            |ui: &mut Ui, _| ui.agent.quick_catalog.selection = None,
+                        ))
+                        .child(button(
+                            p,
+                            "quick-catalog-refresh",
+                            tr("Refresh availability"),
+                            ButtonKind::Secondary,
+                            move |ui: &mut Ui, _| open(ui, id),
+                        )),
+                ),
+        );
     }
 
+    let page = quick::catalog_page(query, state.page)?;
     if page.total == 0 {
-        return content.child(
-            text(tr("No registered commands match this search"))
-                .key("quick-catalog-empty")
-                .font(DESCRIPTION)
-                .color(p.muted())
-                .wrap(),
+        return Some(
+            content.child(
+                text(tr("No registered commands match this search"))
+                    .key("quick-catalog-empty")
+                    .font(DESCRIPTION)
+                    .color(p.muted())
+                    .wrap(),
+            ),
         );
     }
 
@@ -181,5 +189,5 @@ pub(super) fn view(p: Paint, state: &State, page: CatalogPage) -> El {
         }
         content = content.child(controls);
     }
-    content
+    Some(content)
 }

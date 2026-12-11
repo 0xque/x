@@ -309,6 +309,12 @@ fn exact_permission_renewal_is_reachable_by_keyboard_and_stale_reviews_have_no_b
     assert!(
         rt.elements()
             .iter()
+            .filter_map(|el| el.text.as_deref())
+            .any(|label| label.contains("Renewed approval required"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
             .any(|el| el.path.contains("renew-job-42-0"))
     );
     let reached = (0..10).any(|_| {
@@ -331,6 +337,12 @@ fn exact_permission_renewal_is_reachable_by_keyboard_and_stale_reviews_have_no_b
         elements
             .iter()
             .all(|el| !el.path.contains("renew-job-42-0"))
+    );
+    assert!(
+        elements
+            .iter()
+            .filter_map(|el| el.text.as_deref())
+            .any(|label| label.contains("Approval review unavailable"))
     );
     assert!(
         elements

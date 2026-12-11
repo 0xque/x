@@ -97,6 +97,100 @@ fn runtime(dark: bool) -> Runtime<Ui> {
     rt
 }
 
+pub(in crate::rune_ui) fn review_runtime(
+    dark: bool,
+    size: (f32, f32),
+    scale: f32,
+    discarded: bool,
+) -> Runtime<Ui> {
+    let mut service = ::x_agent::service::Service::new(
+        Arc::new(::x_agent::hexcli::HexCli::default()),
+        Arc::new(::x_agent::service::RealLauncher),
+        None,
+    );
+    // A list review only checks that storage is configured. It never opens
+    // this fixture path, and the task is never approved or dispatched.
+    service.configure_timer_storage("synthetic-timer-storage".into());
+    let task = service.plan_spoken("list timers", Mode::Actions).unwrap();
+    if discarded {
+        service.cancel_foreground_task(task.id).unwrap();
+    }
+    let mut snapshot = service.snapshot(0);
+    let task = snapshot.task.as_mut().unwrap();
+    task.text = "mark due reminders seen".into();
+    task.steps[0].title = "Mark 2 due reminders seen".into();
+    task.steps[0].risk = "updates local reminders".into();
+    task.steps[0].request.as_mut().unwrap().capability = "reminder.mark_seen";
+    task.steps[0].request.as_mut().unwrap().risk = ::x_agent::tools::Risk::Consequential;
+    task.steps[0].detail =
+        "Tea · due 2027-01-20 18:30:00 UTC\nRead notes · due 2027-01-20 19:00:00 UTC".into();
+    let mut ui = Ui::with(
+        crate::app_settings::AppSettings::default(),
+        crate::rune_ui::Service::Fixture(Vec::new()),
+    );
+    ui.agent.snapshot = Some(snapshot);
+    let mut rt = crate::rune_ui::offscreen::runtime(
+        ui,
+        drawn,
+        size,
+        Env::new(dark, scale),
+        TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES),
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn pending_receipts_are_visible_and_discard_removes_the_review_controls() {
+    let review = review_runtime(false, (600.0, 430.0), 1.0, false);
+    assert!(review.find("agent-approve").is_some());
+    assert!(review.find("agent-discard").is_some());
+    assert!(review.find("step-review-detail-0").is_some());
+    assert!(
+        review
+            .elements()
+            .iter()
+            .filter_map(|element| element.text.as_deref())
+            .any(|label| label.contains("Mark 2 due reminders seen")
+                && label.contains("Approval required"))
+    );
+
+    let discarded = review_runtime(false, (600.0, 430.0), 1.0, true);
+    assert!(discarded.find("agent-approve").is_none());
+    assert!(discarded.find("step-review-detail-0").is_none());
+    assert!(discarded.elements().iter().filter_map(|element| element.text.as_deref()).any(
+        |label| label.contains("Mark 2 due reminders seen") && label.contains("Discarded")
+    ));
+}
+
+#[test]
+fn the_review_row_refuses_a_confirmation_without_readback() {
+    let mut rt = runtime(false);
+    rt.update(|ui, _| {
+        let step = &mut ui
+            .agent
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .task
+            .as_mut()
+            .unwrap()
+            .steps[0];
+        step.execution.as_mut().unwrap().evidence = None;
+    });
+    rt.settle_all();
+    rt.frame(0.0);
+    let rows = rt.elements();
+    let first = rows
+        .iter()
+        .find(|element| element.path.ends_with("/step0"))
+        .unwrap();
+    let label = first.text.as_deref().unwrap();
+    assert!(label.contains("Effect unverified"));
+    assert!(!label.contains("Confirmed"));
+}
+
 #[test]
 fn evidence_stays_readable_in_a_narrow_task_card() {
     for dark in [false, true] {

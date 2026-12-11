@@ -35,11 +35,10 @@ pub(super) fn view(p: Paint, ui: &Ui) -> El {
         .gap(10.0)
         .child(section_label(p, "quick-title", tr("Quick actions")))
         .child(input);
-    if let Some(page) = quick::catalog_page(&ui.agent.quick_query.text, ui.agent.quick_catalog.page)
-    {
+    if let Some(catalog) = catalog::view(p, &ui.agent.quick_catalog, &ui.agent.quick_query.text) {
         return content
             .child(catalog::switch_button(p, true))
-            .child(catalog::view(p, &ui.agent.quick_catalog, page));
+            .child(catalog);
     }
     content = content.child(catalog::switch_button(p, false));
 

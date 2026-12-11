@@ -9,11 +9,14 @@ mod quick;
 #[cfg(test)]
 pub(super) use quick::catalog_runtime;
 mod results;
+mod review_status;
 mod runs;
 mod workflows;
 
 #[cfg(test)]
 mod visual_tests;
+#[cfg(test)]
+pub(super) use visual_tests::review_runtime;
 
 use ::x_agent::phase::Phase;
 use ::x_agent::service::{ActionCompletion, Mode, Snapshot, Task};
@@ -180,17 +183,6 @@ fn outcome_label(outcome: ActionCompletion) -> &'static str {
 fn task_label(task: &Task) -> &'static str {
     task.action_outcome()
         .map_or_else(|| phase_label(task.phase), outcome_label)
-}
-
-fn step_glyph(status: &str) -> &'static str {
-    match status {
-        "running" => "▸",
-        "stopping" => "…",
-        "delivered" | "launched" => "→",
-        "done" | "tested" => "✓",
-        "failed" => "✕",
-        _ => "○",
-    }
 }
 
 fn mode_name(mode: Mode) -> &'static str {
@@ -1093,20 +1085,16 @@ fn task_card(
             "pending" => p.muted(),
             _ => p.text(),
         };
-        let mut line = format!("{}  {}", step_glyph(&step.status), step.title);
-        if let Some(execution) = &step.execution {
-            use ::x_agent::tools::EffectState;
-            line.push_str(match execution.state {
-                EffectState::Confirmed => " · Confirmed",
-                EffectState::Launched => " · Launched; effect unverified",
-                EffectState::Observed => " · Observed; goal unverified",
-                EffectState::Unverified => " · Effect unverified",
-                EffectState::Failed => " · Failed",
-            });
-        } else if step.status == "delivered" {
-            line.push_str(" · Delivery confirmed; code not verified");
-        } else if step.status == "stopping" {
-            line.push_str(" · Stop requested");
+        let live_permission = snapshot
+            .permission_waits
+            .iter()
+            .any(|review| review.step_index == index);
+        let label = review_status::label(step, task.phase, live_permission);
+        let job = snapshot.graph_jobs.get(index);
+        let mut line = format!("{}  {}", label.glyph, step.title);
+        if job.is_none() || step.execution.is_some() || step.status == "waiting_for_permission" {
+            line.push_str(" · ");
+            line.push_str(label.text);
         }
         if !step.risk.is_empty()
             && matches!(step.status.as_str(), "pending" | "waiting_for_permission")
@@ -1125,7 +1113,16 @@ fn task_card(
                 .color(color)
                 .wrap(),
         );
-        if let Some(job) = snapshot.graph_jobs.get(index) {
+        if review_status::show_pending_detail(step, task.phase) && !step.detail.is_empty() {
+            card = card.child(
+                text(step.detail.clone())
+                    .key(format!("step-review-detail-{index}"))
+                    .font(DESCRIPTION)
+                    .color(p.text())
+                    .wrap(),
+            );
+        }
+        if let Some(job) = job {
             card = card.child(runs::activity_row(p, task.id, job));
         }
         if step.status == "waiting_for_permission" {

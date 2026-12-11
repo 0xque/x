@@ -15,6 +15,9 @@ fn runtime(scene: &str, dark: bool, size: (f32, f32)) -> Runtime<Ui> {
     if scene == "agent-command-catalog" {
         return agent::catalog_runtime(dark, size, GOLDEN_SCALE, true);
     }
+    if scene == "agent-pending-review" {
+        return agent::review_runtime(dark, size, GOLDEN_SCALE, false);
+    }
     let mut state = Ui::with(AppSettings::default(), Service::Fixture(Vec::new()));
     let (_, apply) = SCENES
         .iter()
@@ -2442,6 +2445,7 @@ fn goldens() {
     for dark in [true, false] {
         check_golden("portal", dark, GOLDEN_SIZE);
         check_golden("agent-command-catalog", dark, (620.0, 700.0));
+        check_golden("agent-pending-review", dark, (600.0, 430.0));
         for scene in [
             "history",
             "mac-labs-link",
