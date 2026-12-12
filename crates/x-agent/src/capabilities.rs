@@ -4,9 +4,11 @@
 //! descriptor before it compiles. Execution still occurs only through the existing
 //! typed handlers; catalog metadata never grants authority or bypasses policy.
 
+mod discovery;
 mod documents;
 mod schedule;
 
+pub use discovery::{categories, search, search_in_category};
 use schedule::{LOCAL_SCHEDULE_READ, LOCAL_SCHEDULE_WRITE};
 
 use serde::Serialize;
@@ -102,6 +104,21 @@ pub enum Verification {
     RemoteReadback,
 }
 
+impl Verification {
+    pub fn evidence_label(self) -> &'static str {
+        match self {
+            Self::DispatchOnly => "Dispatch receipt",
+            Self::NativeReadback => "Native state readback",
+            Self::SystemReadback => "System state readback",
+            Self::ClipboardReadback => "Clipboard readback",
+            Self::OwnedFileWrite => "Readback of the written file",
+            Self::Observation => "Observation",
+            Self::DeliveryOnly => "Delivery receipt",
+            Self::RemoteReadback => "Remote state readback",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Undo {
@@ -123,6 +140,17 @@ pub enum AvailabilityState {
     NeedsRuntime,
     NeedsPermission,
     Unavailable,
+}
+
+impl AvailabilityState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Available => "Backend detected",
+            Self::NeedsRuntime => "Runtime check needed",
+            Self::NeedsPermission => "Permission check needed",
+            Self::Unavailable => "Unavailable",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -413,8 +441,19 @@ impl Capability {
         }
     }
 
+    pub(crate) fn requires_direct_local_review(&self) -> bool {
+        self.permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                Requirement::LocalTimers | Requirement::LocalDocuments
+            )
+        })
+    }
+
     pub fn approval(&self) -> &'static str {
-        if self.risk.is_low_risk() && self.handler == Handler::NativeAction {
+        if self.requires_direct_local_review() {
+            "explicit approval for a direct local Actions command"
+        } else if self.risk.is_low_risk() && self.handler == Handler::NativeAction {
             "review by default; autonomous only when the local policy explicitly permits it"
         } else {
             "explicit review or an already reviewed scoped workflow is required"
@@ -423,8 +462,12 @@ impl Capability {
 
     pub fn detail(&self) -> String {
         let availability = self.availability();
+        self.detail_with(&availability)
+    }
+
+    pub fn detail_with(&self, availability: &Availability) -> String {
         format!(
-            "{} · {}\n{}\nExample: {}\nInputs: {}\nOutputs: {}\nPlatforms: {}\nAvailability: {:?} — {}\nRisk: {:?} — {}\nPermissions: {:?}\nHandler: {:?} · verification: {:?} · cancellation: {:?} · timeout: {}s · undo: {:?}\nPreconditions: {}",
+            "{} · {}\n{}\nExample: {}\nInputs: {}\nOutputs: {}\nPlatforms: {}\nAvailability: {} — {}\nRisk: {:?} — {}\nPermissions: {:?}\nHandler: {:?} · Evidence: {} · cancellation: {:?} · timeout: {}s · undo: {:?}\nPreconditions: {}",
             self.id,
             self.title,
             self.description,
@@ -450,13 +493,13 @@ impl Capability {
                 .collect::<Vec<_>>()
                 .join("; "),
             self.platforms.join(", "),
-            availability.state,
+            availability.state.label(),
             availability.reason,
             self.risk,
             self.approval(),
             self.permissions,
             self.handler,
-            self.verification,
+            self.verification.evidence_label(),
             self.cancellation,
             self.timeout_secs,
             self.undo,
@@ -1435,22 +1478,6 @@ pub fn by_id(id: &str) -> Option<&'static Capability> {
         .find(|entry| entry.id == id)
 }
 
-pub fn search(query: &str) -> Vec<&'static Capability> {
-    let query = query.trim().to_ascii_lowercase();
-    ALL_CAPABILITIES
-        .iter()
-        .copied()
-        .filter(|entry| {
-            let haystack = format!(
-                "{} {} {} {} {}",
-                entry.id, entry.category, entry.title, entry.description, entry.example
-            )
-            .to_ascii_lowercase();
-            query.split_whitespace().all(|term| haystack.contains(term))
-        })
-        .collect()
-}
-
 /// Stable, machine-readable catalog generated directly from the executable registry.
 pub fn json(query: &str) -> serde_json::Value {
     serde_json::Value::Array(
@@ -1506,6 +1533,24 @@ mod tests {
         assert_eq!(json("").as_array().unwrap().len(), ALL_CAPABILITIES.len());
         assert!(by_id("window.move").is_some());
         assert!(by_id("shell.execute").is_none());
+    }
+
+    #[test]
+    fn capability_details_preserve_direct_review_for_local_reads() {
+        for id in [
+            "timer.list",
+            "timer.inbox",
+            "reminder.inbox",
+            "files.list_documents",
+        ] {
+            let entry = by_id(id).unwrap();
+            let actions = crate::tools::plan_rules(entry.example).unwrap();
+            assert!(actions[0].requires_direct_local_review());
+            assert_eq!(
+                entry.approval(),
+                "explicit approval for a direct local Actions command"
+            );
+        }
     }
 
     #[test]

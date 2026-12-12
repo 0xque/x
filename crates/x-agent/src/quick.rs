@@ -1,8 +1,10 @@
 //! Deterministic, local search over X's already supported desktop actions and workflows.
 //! This is a discovery layer, not a second executor or an LLM-powered planner.
 
-use crate::{capabilities, tools};
+use crate::tools;
 
+mod catalog;
+pub use catalog::{CatalogPage, catalog_page, is_catalog_query};
 pub mod clipboard_history;
 pub mod clipboard_watch;
 mod colors;
@@ -36,6 +38,8 @@ pub enum Target {
     OpenFile(String),
     PreviewFile(String),
     HelpText(String),
+    CatalogCategory(&'static str),
+    CatalogCommand(&'static str),
     EndProcess(processes::ProcessInfo),
 }
 
@@ -56,6 +60,8 @@ impl Target {
             | Self::OpenFile(_)
             | Self::PreviewFile(_)
             | Self::HelpText(_)
+            | Self::CatalogCategory(_)
+            | Self::CatalogCommand(_)
             | Self::EndProcess(_) => None,
         }
     }
@@ -228,24 +234,6 @@ fn web_search(query: &str) -> Option<Hit> {
 fn local_results(query: &str) -> Vec<Hit> {
     let trimmed = query.trim();
     let mut results = Vec::new();
-    let capability_query = trimmed
-        .strip_prefix("command ")
-        .or_else(|| trimmed.strip_prefix("capability "))
-        .or_else(|| trimmed.strip_prefix("catalog "));
-    if let Some(query) = capability_query {
-        for capability in capabilities::search(query).into_iter().take(MAX_RESULTS) {
-            let availability = capability.availability();
-            results.push(Hit {
-                title: format!("Command: {}", capability.title),
-                detail: format!(
-                    "{} · {:?} · {:?}",
-                    capability.id, availability.state, capability.risk
-                ),
-                target: Target::HelpText(capability.detail()),
-            });
-        }
-        return results;
-    }
     for section in help::search(trimmed) {
         results.push(Hit {
             title: format!("Help: {}", section.title),
@@ -334,6 +322,9 @@ fn local_results(query: &str) -> Vec<Hit> {
 /// `workflows` contains only runnable, validated workflows. Their identifiers
 /// are not treated as free-form commands and are handed to the existing engine.
 pub fn search(query: &str, workflows: impl IntoIterator<Item = (String, String)>) -> Vec<Hit> {
+    if let Some(page) = catalog_page(query, 0) {
+        return page.hits;
+    }
     let mut catalog = Vec::new();
     for (id, name, detail) in [
         ("settings", "Settings", "Open app settings"),
@@ -604,16 +595,11 @@ mod tests {
     fn command_catalog_is_generated_from_executable_registry() {
         let hits = search("command browser tab", std::iter::empty());
         assert_eq!(hits.len(), 3);
-        let text = hits
-            .iter()
-            .map(|hit| match &hit.target {
-                Target::HelpText(text) => text.as_str(),
-                other => panic!("catalog returned executable target: {other:?}"),
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
         for id in ["browser.tab.new", "browser.tab.close", "browser.tab.reopen"] {
-            assert!(text.contains(id), "{id}");
+            assert!(
+                hits.iter()
+                    .any(|hit| hit.target == Target::CatalogCommand(id))
+            );
             assert!(crate::capabilities::by_id(id).is_some());
         }
         assert!(

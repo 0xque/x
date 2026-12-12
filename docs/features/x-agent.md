@@ -73,12 +73,17 @@ x_agent::capabilities. Risk and permission policy are read from the same
 descriptor that supplies stable IDs, typed inputs and outputs, platform
 contracts, verification, cancellation, timeout and undo metadata.
 
-hex agent capabilities [QUERY] prints that registry locally. Add --json for
-machine-readable metadata. X Quick searches the same registry with command
-<query>, capability <query>, or catalog <query> and opens the descriptor as
-read-only help. Availability is conservative: platform compilation alone is not
-reported as runtime support. Window/system probes use the existing native
-reports; target-specific permissions and launch targets remain runtime checks.
+`hex agent capabilities [QUERY]` searches the registry locally. Add `--json`
+for machine-readable metadata. In X Quick, choose **Browse commands** to
+browse all categories, or enter a query such as `command timer.inbox` or
+`catalog category:Files checksum`. Search prioritizes exact command IDs and
+examples. Tab to **Read**, or press Enter when the catalog has one result.
+
+The read-only detail shows availability, the applicable approval policy,
+and what evidence the action can produce. **Refresh availability** checks
+the current backend again. Editing the search clears the open detail.
+Escape from the search field returns to the results. Target permissions
+and launch targets are checked when the action is reviewed.
 
 Saved workflows also resolve their typed step implementations back to these
 registered capability IDs during validation. A workflow cannot create a second
@@ -87,6 +92,12 @@ unregistered executable action family.
 ## Using it
 
 ### What execution results prove
+
+The task card separates a pending approval from a confirmed effect.
+Pending timer and reminder acknowledgement reviews show the exact receipt
+names, and reminder receipts include their due times. Discarded reviews
+hide that batch and remove the approval controls. A coding job whose renewed
+approval is no longer current has no renewal button.
 
 Actions retain typed native evidence through the service boundary. A launch or
 keyboard dispatch is `launched`; it does not prove that the requested page,

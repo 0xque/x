@@ -75,8 +75,23 @@ pub use window_dialogue::{WindowChoice, WindowQuestion};
 /// Human-facing impact is derived from the exact same exhaustive risk model
 /// that gates autonomous execution. A close must never be labelled a launch.
 fn action_risk_label(action: &Action) -> &'static str {
-    if matches!(action, Action::Computer { .. }) {
-        return "reads this app's screen, then may click or type";
+    match action {
+        Action::Computer { .. } => return "reads this app's screen, then may click or type",
+        Action::Timer { command } => {
+            return match (action.risk().is_low_risk(), command.is_reminder()) {
+                (true, true) => "reads local reminder state",
+                (true, false) => "reads local timer state",
+                (false, true) => "updates local reminders",
+                (false, false) => "updates local timers",
+            };
+        }
+        Action::Documents {
+            command:
+                crate::documents::Command::List { .. }
+                | crate::documents::Command::CompareFolders { .. },
+        } => return "reads local file names and sizes",
+        Action::Documents { .. } => return "reads approved local file bytes",
+        _ => {}
     }
     match action.risk() {
         Risk::Safe => "reads local desktop state",

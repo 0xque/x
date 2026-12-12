@@ -12,13 +12,35 @@ use crate::rune_ui::Ui;
 use crate::rune_ui::controls::{ButtonKind, DESCRIPTION, Paint, button};
 use crate::rune_ui::lists::section_label;
 
+mod catalog;
+pub(super) use catalog::State as Catalog;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(in crate::rune_ui) use tests::catalog_runtime;
+
 pub(super) fn view(p: Paint, ui: &Ui) -> El {
     let input = TextInput::new(&ui.agent.quick_query)
         .placeholder(tr("Apps, file report, =2*(3+4), color #abc, or web search"))
         .width(None)
         .on_edit(|ui: &mut Ui| &mut ui.agent.quick_query)
+        .on_change(|ui: &mut Ui, _| ui.agent.quick_catalog = Default::default())
+        .on_submit(catalog::submit)
+        .on_key(catalog::key)
         .build(p.k)
         .key("quick-search");
+
+    let mut content = col()
+        .key("x-quick")
+        .gap(10.0)
+        .child(section_label(p, "quick-title", tr("Quick actions")))
+        .child(input);
+    if let Some(catalog) = catalog::view(p, &ui.agent.quick_catalog, &ui.agent.quick_query.text) {
+        return content
+            .child(catalog::switch_button(p, true))
+            .child(catalog);
+    }
+    content = content.child(catalog::switch_button(p, false));
 
     let workflows = ui.agent.workflows.quick_entries();
     let mut matches = quick::search(&ui.agent.quick_query.text, workflows);
@@ -55,19 +77,14 @@ pub(super) fn view(p: Paint, ui: &Ui) -> El {
             target: Target::HelpText(result.unwrap_or_else(|error| error.to_string())),
         });
     }
-    let mut content = col()
-        .key("x-quick")
-        .gap(10.0)
-        .child(section_label(p, "quick-title", tr("Quick actions")))
-        .child(input)
-        .child(
-            text(tr(
-                "Local search only. Actions use X's normal plan and approval checks.",
-            ))
-            .key("quick-description")
-            .font(DESCRIPTION)
-            .color(p.muted()),
-        );
+    content = content.child(
+        text(tr(
+            "Local search only. Actions use X's normal plan and approval checks.",
+        ))
+        .key("quick-description")
+        .font(DESCRIPTION)
+        .color(p.muted()),
+    );
 
     if matches.is_empty() {
         content = content.child(

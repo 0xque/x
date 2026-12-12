@@ -102,12 +102,18 @@ impl ExecutionOutcome {
     }
 
     /// Fail closed if an adapter supplied a structurally unsupported proof.
-    pub fn checked(mut self) -> Self {
+    pub fn checked_state(&self) -> EffectState {
         if self.state == EffectState::Confirmed
             && !self.evidence.is_some_and(EffectEvidence::confirms_effect)
         {
-            self.state = EffectState::Unverified;
+            EffectState::Unverified
+        } else {
+            self.state
         }
+    }
+
+    pub fn checked(mut self) -> Self {
+        self.state = self.checked_state();
         self
     }
 }
