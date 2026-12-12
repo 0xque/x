@@ -472,19 +472,39 @@ the applicable approval policy and the evidence the executor can provide.
 Changing the search clears the selected detail. The operator can reopen
 or refresh a descriptor to read its latest availability.
 
+[#286](https://github.com/0xque/x/pull/286) merged at
+`340b6374da79693ff46293c83a98c4215cb2debe`. The
+[exact Linux run](https://github.com/0xque/x/actions/runs/48966786373)
+passed the keyboard-and-pointer parity case, all four catalog/review
+goldens, and the installed Nix check. The fixture verifies that browsing
+the catalog never creates an action task. [#287](https://github.com/0xque/x/pull/287)
+made unsigned preview publication separately opt-in. Host keyboard and
+physical input acceptance remain open.
+
 ### Owner-local Markdown notes
 
-`notes.create`, `notes.append`, `notes.read` and `notes.list` are direct,
-reviewed Actions. The app-owned notebook preserves quoted Markdown and
-case-insensitive titles. Appends and reads bind the exact note ID and
-revision. Append rechecks the prior contents under the writer lock, and
-an atomic state write and readback establish the new revision. New notes
-refuse conflicting titles.
+`notes.create`, `notes.append`, `notes.read`, `notes.list` and `notes.rename`
+are direct, reviewed Actions. The app-owned notebook preserves quoted Markdown and
+case-insensitive titles. Reads, appends and renames bind the exact note ID
+and revision. Appends and renames recheck the reviewed note under the
+writer lock. Atomic state write and readback establish the new revision.
+Creation and rename refuse conflicting titles.
 
 The notebook is bounded and stays in private X support storage. Note text
 is available in the selected task result. The event stream receives only a
 short status message, and the existing audit ledger records typed request
 metadata. This slice handles notes explicitly authored inside X.
+
+[#288](https://github.com/0xque/x/pull/288) merged at
+`9e83ac028b858482d6dd70dd3d1f44e019338342`. Its
+[Linux/Nix run](https://github.com/0xque/x/actions/runs/48968263965) passed.
+[#289](https://github.com/0xque/x/pull/289) merged at
+`f2a74a7a5266687fd995c968eb294c166682c00b`.
+Its [Linux/Nix run](https://github.com/0xque/x/actions/runs/48969560202)
+passed the native Rune note literal fixture and CLI coverage. Both
+exact heads passed Linux/macOS/Windows Compile and unsigned macOS builds;
+publication was skipped. Installed desktop and physical microphone
+acceptance remain open.
 
 ### Reviewed local document checks
 
@@ -570,7 +590,7 @@ native verification steps.
 | 4. Native Linux operations | Verified unmaximize, ordinary fullscreen, workspace return, Sway floating, tiling, centering and resizing, and Linux battery status are merged. Broader geometry, monitor/layout, per-device audio, power and network operations, and installed Hyprland acceptance, remain open. |
 | 5. Context, files and browser | Recent PDF lookup/open, exact named Downloads discovery and reviewed document checks in Downloads or Documents are merged. Reviewed file mutations, additional owner-approved roots, richer contextual references and verified browser interactions remain open. |
 | 6. Developer and GitHub workflow | Supervised project tasks, verified loopback handoff, reviewed artifact publication, exact-head CI and the spoken coding-to-PR journey are merged. Live OpenCode, installed voice, authorized fixture publication and broader developer services remain open. |
-| 7. Workflows and productivity | Named local timers and one-shot reminders with durable inboxes are merged. Typed custom parameters and conditions, notes, focus sessions, local preferences and editing remain open. |
+| 7. Workflows and productivity | Named local timers, one-shot reminders with durable inboxes and reviewed local Markdown notes (including rename) are merged. Typed custom parameters and conditions, focus sessions, local preferences and broader note editing remain open. |
 | 8. Extensions and MCP | One concrete reviewed connector, versioned schema/permission digest, credential isolation and revocation; no implicit trust of server annotations |
 | 9. Silent native interface | Talkback retired in milestone 2 stack; remaining work is default audio review, compact progress/approval/error surfaces, richer catalog/workflow/integration settings, keyboard/reduced-motion/accessibility and native goldens |
 | 10. Production hardening | A paired local Decider CPU evaluation, inert fixture gate and full hosted Linux/Nix package test passed. Measured target-hardware performance, physical input and a verified release candidate remain open. |

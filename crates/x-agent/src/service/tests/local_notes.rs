@@ -242,3 +242,49 @@ fn reviewed_rename_preserves_the_note_and_rejects_stale_or_occupied_titles() {
         "CHECKLIST · revision 1\nTea plans · revision 3"
     );
 }
+
+#[test]
+fn a_reused_title_cannot_redirect_a_reviewed_note_write() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("notes");
+    let (first, _) = configured(&path);
+    let (second, _) = configured(&path);
+    approve(&first, r#"create note named "Tea" with text "Original""#);
+    let queued = first
+        .plan_spoken(
+            r#"append to note named "Tea" with text "Do not apply""#,
+            Mode::Actions,
+        )
+        .unwrap();
+    assert_eq!(queued.phase, Phase::AwaitingApproval);
+    assert_eq!(
+        approve(&second, r#"rename note named "Tea" to "Tea archive""#).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    assert_eq!(
+        approve(
+            &second,
+            r#"create note named "Tea" with text "Replacement""#
+        )
+        .action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    first.approve(queued.id).unwrap();
+    let done = wait_for(&first, |snapshot| !snapshot.phase.is_busy());
+    assert_eq!(done.phase, Phase::Failed);
+    assert!(
+        done.task
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("reviewed note changed")
+    );
+    assert_eq!(
+        read_result(&approve(&second, r#"read note named "Tea archive""#)),
+        "# Tea archive\n\nOriginal"
+    );
+    assert_eq!(
+        read_result(&approve(&second, r#"read note named "Tea""#)),
+        "# Tea\n\nReplacement"
+    );
+}

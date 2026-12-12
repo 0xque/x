@@ -365,13 +365,16 @@ and the supplied text before approving.
 
 - `create note named "Tea" with text "Buy a mug"`
 - `append to note named "Tea" with text "- Check the cupboard first"`
+- `rename note named "Tea" to "Tea checklist"`
 - `list local notes`
 - `read note named "Tea"`
 
 The same phrases work with `hex agent say` and `hex agent approve <task-id>`.
 Use `hex agent status` to see the current task's result. Quote each title
 and text field. Note titles match case-insensitively. Creation refuses a
-duplicate title, and reads and appends refuse a revision that changed after
+duplicate title. Reads, appends and renames bind the reviewed note and
+revision. A rename keeps the Markdown, advances the revision, and refuses
+an occupied destination. Reusing the old title does not redirect a pending
 review. X stores up to 48 notes, up to 12 KiB of Markdown per note and
 128 KiB for the notebook as a whole.
 
