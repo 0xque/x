@@ -82,6 +82,21 @@ fn rank(entry: &Capability, query: &str, normalized: &str) -> Option<(u8, usize)
     Some((2, score))
 }
 
+impl super::Verification {
+    pub fn evidence_label(self) -> &'static str {
+        match self {
+            Self::DispatchOnly => "Dispatch receipt",
+            Self::NativeReadback => "Native state readback",
+            Self::SystemReadback => "System state readback",
+            Self::ClipboardReadback => "Clipboard readback",
+            Self::OwnedFileWrite => "Readback of the written file",
+            Self::Observation => "Observation",
+            Self::DeliveryOnly => "Delivery receipt",
+            Self::RemoteReadback => "Remote state readback",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

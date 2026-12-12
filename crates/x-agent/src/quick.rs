@@ -325,6 +325,9 @@ pub fn search(query: &str, workflows: impl IntoIterator<Item = (String, String)>
     if let Some(page) = catalog_page(query, 0) {
         return page.hits;
     }
+    if tools::is_note_request(query) {
+        return Vec::new();
+    }
     let mut catalog = Vec::new();
     for (id, name, detail) in [
         ("settings", "Settings", "Open app settings"),

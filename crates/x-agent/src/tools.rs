@@ -15,7 +15,8 @@ mod outcome;
 mod rules;
 pub use rules::plan_rules;
 pub(crate) use rules::{
-    append_steps, is_document_request, is_named_download_request, is_timer_request, plan_rules_in,
+    append_steps, is_document_request, is_named_download_request, is_note_request,
+    is_timer_request, plan_rules_in,
 };
 pub(crate) mod sequence;
 pub use outcome::{EffectEvidence, EffectState, ExecutionOutcome};
@@ -174,6 +175,10 @@ pub enum Action {
     Documents {
         command: crate::documents::Command,
     },
+    #[serde(skip_deserializing)]
+    Notes {
+        command: crate::notes::Command,
+    },
     /// Search Downloads by exact local filename without opening or reading the file.
     #[serde(skip_deserializing)]
     FindNamedDownload {
@@ -293,6 +298,7 @@ pub enum Requirement {
     SystemBattery,
     ScopedFiles,
     LocalDocuments,
+    LocalNotes,
     LocalTimers,
     ProjectProcess,
     GitHubRead,
@@ -331,6 +337,7 @@ impl Action {
             Self::Folder { directory } => format!("Open folder {directory}"),
             Self::Timer { command } => command.describe(),
             Self::Documents { command } => command.describe(),
+            Self::Notes { command } => command.describe(),
             Self::FindNamedDownload { name } => format!("Find {name:?} in Downloads"),
             Self::FindRecentFile { extension, period } => {
                 format!("Find one {extension} file in Downloads modified {period}")
@@ -451,6 +458,7 @@ impl Action {
             Self::Copy { text } => crate::clipboard::validate(text)?,
             Self::Timer { command } => command.validate()?,
             Self::Documents { command } => command.validate()?,
+            Self::Notes { command } => command.validate()?,
             Self::FindNamedDownload { name } => crate::recent_files::validate_download_name(name)?,
             Self::FindRecentFile { extension, period }
             | Self::OpenRecentFile { extension, period } => {
@@ -669,6 +677,7 @@ impl Action {
             Self::Documents { .. } => {
                 Err("Document checks run through the approved local Actions service".into())
             }
+            Self::Notes { .. } => Err("Local notes require the reviewed Actions service".into()),
             Self::FindNamedDownload { .. }
             | Self::FindRecentFile { .. }
             | Self::OpenRecentFile { .. } => {

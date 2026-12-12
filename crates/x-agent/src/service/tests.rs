@@ -3,6 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+mod local_notes;
 mod local_timers;
 mod mixed_graphs;
 mod native_sequence;

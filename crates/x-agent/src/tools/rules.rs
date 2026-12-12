@@ -10,6 +10,8 @@ use super::{
 const DOWNLOAD_PREFIX: &str = "find downloaded file named";
 mod documents;
 pub(crate) use documents::is_request as is_document_request;
+mod notes;
+pub(crate) use notes::is_request as is_note_request;
 
 pub(crate) fn is_named_download_request(utterance: &str) -> bool {
     let content = strip_wake_word(utterance);
@@ -377,6 +379,12 @@ pub(crate) fn plan_rules_in(utterance: &str, entries: &[apps::Entry]) -> Option<
             return None;
         }
         return documents::parse(&content).map(|command| vec![Action::Documents { command }]);
+    }
+    if is_note_request(&content) {
+        if sequence::decision_steps(&content)?.len() != 1 {
+            return None;
+        }
+        return notes::parse(&content).map(|command| vec![Action::Notes { command }]);
     }
     if is_timer_request(&content) {
         if sequence::decision_steps(&content)?.len() != 1 {

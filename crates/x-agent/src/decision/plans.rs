@@ -35,6 +35,9 @@ pub(super) fn build_with(
     if tools::is_document_request(&content) {
         return Err("Document checks require a directly reviewed local Actions command".into());
     }
+    if tools::is_note_request(&content) {
+        return Err("Local notes require a directly reviewed Actions command".into());
+    }
     if let Some(actions) = rules(&content) {
         return validated(actions).map(Proposals::Rules);
     }

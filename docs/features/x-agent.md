@@ -358,6 +358,27 @@ produce a count in X activity. X keeps the names in its local reminder
 store and inbox. The reminder watcher sends no desktop popup or external
 message when a reminder becomes due.
 
+### Keep local Markdown notes
+
+Use Actions mode to run one of these commands and review the exact title
+and the supplied text before approving.
+
+- `create note named "Tea" with text "Buy a mug"`
+- `append to note named "Tea" with text "- Check the cupboard first"`
+- `list local notes`
+- `read note named "Tea"`
+
+The same phrases work with `hex agent say` and `hex agent approve <task-id>`.
+Use `hex agent status` to see the current task's result. Quote each title
+and text field. Note titles match case-insensitively. Creation refuses a
+duplicate title, and reads and appends refuse a revision that changed after
+review. X stores up to 48 notes, up to 12 KiB of Markdown per note and
+128 KiB for the notebook as a whole.
+
+Notes live in X's private application storage and survive restart. Reads
+show Markdown in the current task. General activity receives a short status
+message. Notes require explicit review even in Autonomous mode.
+
 ### Register a project
 
 ```sh

@@ -12,10 +12,14 @@ const PREFIXES: &[&str] = &[
 ];
 
 pub(crate) fn is_request(text: &str) -> bool {
+    is_prefixed_request(text, PREFIXES)
+}
+
+pub(super) fn is_prefixed_request(text: &str, prefixes: &[&str]) -> bool {
     let text = strip_wake_word(text);
     let starts = |clause: &str| {
         let lower = sequence::imperative(clause).to_ascii_lowercase();
-        PREFIXES.iter().any(|prefix| {
+        prefixes.iter().any(|prefix| {
             lower == *prefix
                 || lower
                     .strip_prefix(prefix)
@@ -26,7 +30,7 @@ pub(crate) fn is_request(text: &str) -> bool {
         || sequence::decision_steps(&text).map_or_else(
             || {
                 let lower = text.to_ascii_lowercase();
-                PREFIXES.iter().any(|prefix| lower.contains(prefix))
+                prefixes.iter().any(|prefix| lower.contains(prefix))
             },
             |clauses| clauses.iter().any(|clause| starts(clause)),
         )
@@ -66,18 +70,18 @@ pub(super) fn parse(text: &str) -> Option<Command> {
     Some(command)
 }
 
-fn strip<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub(super) fn strip<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix)
         .then(|| &text[prefix.len()..])
 }
 
-fn split<'a>(text: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
+pub(super) fn split<'a>(text: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
     let at = sequence::last_unquoted_match(&text.to_ascii_lowercase(), delimiter)?;
     Some((&text[..at], &text[at + delimiter.len()..]))
 }
 
-fn quoted(text: &str) -> Option<String> {
+pub(super) fn quoted(text: &str) -> Option<String> {
     let text = text.trim();
     if !text.starts_with(['"', '“']) {
         return None;

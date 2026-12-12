@@ -179,6 +179,13 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
                     .map_or_else(|| text(step, "status"), str::to_string),
                 text(step, "title")
             ));
+            if step.pointer("/execution/evidence").and_then(Value::as_str)
+                == Some("local_note_observation")
+                && let Some(note) = step.pointer("/execution/message").and_then(Value::as_str)
+            {
+                out.push_str(note);
+                out.push('\n');
+            }
             if matches!(
                 step.pointer("/request/capability").and_then(Value::as_str),
                 Some("timer.mark_seen" | "reminder.mark_seen")

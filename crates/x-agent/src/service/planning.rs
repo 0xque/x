@@ -142,6 +142,7 @@ impl Service {
     pub fn needs_model(&self, text: &str) -> bool {
         if tools::is_timer_request(text)
             || tools::is_document_request(text)
+            || tools::is_note_request(text)
             || tools::is_named_download_request(text)
             || developer_journey::parse(text).is_some()
             || mixed_proposal::recognizes(text)
@@ -257,12 +258,15 @@ impl Service {
         {
             return result;
         }
-        if tools::is_document_request(text) || tools::is_timer_request(text) {
-            let document = tools::is_document_request(text);
+        let document = tools::is_document_request(text);
+        let note = tools::is_note_request(text);
+        if document || note || tools::is_timer_request(text) {
             if mode != Mode::Actions {
                 return Err("Use Actions mode for private local commands".into());
             }
-            let syntax = if document {
+            let syntax = if note {
+                "Use one local note action, for example: create note named \"Tea\" with text \"Buy a new mug\""
+            } else if document {
                 "Use one local document action, for example: checksum document \"report.pdf\" in Downloads"
             } else {
                 "Use one local timer or reminder action. For example: start a timer named tea for 5 minutes, or schedule a reminder named tea at YYYY-MM-DD HH:MM +HH:MM"
@@ -519,7 +523,7 @@ impl Service {
                 .map(|action| {
                     let action = action.validate()?;
                     if action.requires_direct_local_review() && options.origin != Origin::Rules {
-                        return Err("Document and timer actions must come from a direct local command".into());
+                        return Err("This action must come from a direct local command".into());
                     }
                     let timer_review = if let Action::Timer { command } = &action {
                         self.prepare_timer(command)?
@@ -528,6 +532,11 @@ impl Service {
                     };
                     let document_review = if let Action::Documents { command } = &action {
                         Some(self.prepare_document(command)?)
+                    } else {
+                        None
+                    };
+                    let note_review = if let Action::Notes { command } = &action {
+                        self.prepare_note(command)?
                     } else {
                         None
                     };
@@ -585,7 +594,7 @@ impl Service {
                         || matches!(action, Action::Computer { .. });
                     changed_focus |= unobserved_window
                         || matches!(action, Action::BrowserTab { .. });
-                    Ok((action, target, timer_review, document_review))
+                    Ok((action, target, timer_review, document_review, note_review))
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -607,18 +616,21 @@ impl Service {
                 let actions: Vec<_> = prepared
                     .into_iter()
                     .enumerate()
-                    .map(|(step, (action, target, timer_review, document_review))| {
-                        let mut request = ActionRequest::new(
-                            ActionId { task: id, step },
-                            options.origin,
-                            options.source,
-                            action,
-                            target,
-                        );
-                        request.timer_review = timer_review;
-                        request.document_review = document_review;
-                        request
-                    })
+                    .map(
+                        |(step, (action, target, timer_review, document_review, note_review))| {
+                            let mut request = ActionRequest::new(
+                                ActionId { task: id, step },
+                                options.origin,
+                                options.source,
+                                action,
+                                target,
+                            );
+                            request.timer_review = timer_review;
+                            request.document_review = document_review;
+                            request.note_review = note_review;
+                            request
+                        },
+                    )
                     .collect();
                 let steps = actions
                     .iter()

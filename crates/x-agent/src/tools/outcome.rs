@@ -25,6 +25,7 @@ pub enum EffectEvidence {
     KeyBindingsObservation,
     LocalFileMetadataObservation,
     LocalDocumentObservation,
+    LocalNoteObservation,
     LocalTimerStateObservation,
     SystemReadback,
     ClipboardReadback,

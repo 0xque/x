@@ -330,6 +330,7 @@ pub(super) fn finish_state(
     s.project_command = None;
     for request in &mut s.actions {
         request.document_review = None;
+        request.note_review = None;
     }
     set_phase(s, phase);
     audit_best_effort(s, AuditKind::Finished, None);
