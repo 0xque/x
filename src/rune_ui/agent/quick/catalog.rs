@@ -2,7 +2,7 @@
 
 use ::x_agent::capabilities::{self, Availability};
 use ::x_agent::quick::{self, Target};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, col, row, text};
 
 use super::{ButtonKind, DESCRIPTION, Paint, Ui, button, section_label, tr};
 
@@ -47,8 +47,27 @@ pub(super) fn key(ui: &mut Ui, event: &KeyEvent, _: &mut Tx) -> bool {
     event.key == Key::Escape && ui.agent.quick_catalog.selection.take().is_some()
 }
 
+fn browse_button(
+    p: Paint,
+    key: &str,
+    label: &str,
+    press: impl Fn(&mut Ui, &mut Tx) + Clone + 'static,
+) -> El {
+    button(p, key, label, ButtonKind::Secondary, press.clone()).on_key(
+        move |ui: &mut Ui, event, tx| {
+            if event.key != Key::Enter || event.mods != Mods::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                press(ui, tx);
+            }
+            true
+        },
+    )
+}
+
 pub(super) fn switch_button(p: Paint, showing_catalog: bool) -> El {
-    button(
+    browse_button(
         p,
         "quick-catalog-toggle",
         if showing_catalog {
@@ -56,7 +75,6 @@ pub(super) fn switch_button(p: Paint, showing_catalog: bool) -> El {
         } else {
             tr("Browse commands")
         },
-        ButtonKind::Secondary,
         move |ui: &mut Ui, _| find(ui, if showing_catalog { "" } else { "command " }),
     )
 }
@@ -86,18 +104,16 @@ pub(super) fn view(p: Paint, state: &State, query: &str) -> Option<El> {
                 .child(
                     row()
                         .gap(8.0)
-                        .child(button(
+                        .child(browse_button(
                             p,
                             "quick-catalog-results",
                             tr("Back to results"),
-                            ButtonKind::Secondary,
                             |ui: &mut Ui, _| ui.agent.quick_catalog.selection = None,
                         ))
-                        .child(button(
+                        .child(browse_button(
                             p,
                             "quick-catalog-refresh",
                             tr("Refresh availability"),
-                            ButtonKind::Secondary,
                             move |ui: &mut Ui, _| open(ui, id),
                         )),
                 ),
@@ -142,11 +158,10 @@ pub(super) fn view(p: Paint, state: &State, query: &str) -> Option<El> {
                         )
                         .child(text(hit.detail).font(DESCRIPTION).color(p.muted()).wrap()),
                 )
-                .child(button(
+                .child(browse_button(
                     p,
                     &format!("catalog-read-{key}"),
                     label,
-                    ButtonKind::Secondary,
                     move |ui: &mut Ui, _| match target {
                         Target::CatalogCategory(name) => {
                             find(ui, &format!("command category:{name} "))
@@ -170,20 +185,18 @@ pub(super) fn view(p: Paint, state: &State, query: &str) -> Option<El> {
             .color(p.muted()),
         );
         if page.index > 0 {
-            controls = controls.child(button(
+            controls = controls.child(browse_button(
                 p,
                 "quick-catalog-previous",
                 tr("Previous"),
-                ButtonKind::Secondary,
                 move |ui: &mut Ui, _| ui.agent.quick_catalog.page = page.index - 1,
             ));
         }
         if page.index < page.last {
-            controls = controls.child(button(
+            controls = controls.child(browse_button(
                 p,
                 "quick-catalog-next",
                 tr("Next"),
-                ButtonKind::Secondary,
                 move |ui: &mut Ui, _| ui.agent.quick_catalog.page = page.index + 1,
             ));
         }

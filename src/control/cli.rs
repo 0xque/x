@@ -1940,7 +1940,7 @@ mod tests {
         let mut snapshot = serde_json::json!({
             "unseen_timer_notices": 2,
             "unseen_reminder_notices": 1,
-            "task": {"id": 4, "steps": [{
+            "task": {"id": 4, "phase": "awaiting_approval", "steps": [{
                 "status": "pending",
                 "request": {"capability": "timer.mark_seen"},
                 "title": "Mark 2 elapsed timer notices seen",
@@ -1959,6 +1959,8 @@ mod tests {
         snapshot["task"]["steps"][0]["request"]["capability"] =
             serde_json::json!("reminder.mark_seen");
         assert!(human::human_agent(&snapshot).contains("fixture tea"));
+        snapshot["task"]["phase"] = serde_json::json!("cancelled");
+        assert!(!human::human_agent(&snapshot).contains("fixture tea"));
     }
 
     #[test]

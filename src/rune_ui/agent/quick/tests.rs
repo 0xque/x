@@ -58,10 +58,25 @@ fn tab_to(rt: &mut Runtime<Ui>, predicate: impl Fn(&str) -> bool) {
 
 #[test]
 fn browse_pages_support_keyboard_navigation_without_an_action() {
+    let mut pointer = catalog_runtime(false, (680.0, 920.0), 1.0, false);
+    let (x, y) = pointer.find("quick-catalog-toggle").unwrap();
+    pointer.pointer_down(x, y);
+    pointer.pointer_up(x, y);
+    pointer.settle_all();
+    pointer.frame(0.0);
+    assert!(pointer.find("quick-catalog-title").is_some());
+    assert_eq!(pointer.state.agent.quick_query.text, "command ");
+    assert!(pointer.state.agent.snapshot.is_none());
+    assert!(pointer.state.agent.input.text.is_empty());
+
     let mut rt = catalog_runtime(false, (680.0, 920.0), 1.0, false);
     tab_to(&mut rt, |path| path.ends_with("/quick-catalog-toggle"));
     press(&mut rt, Key::Enter);
     assert!(rt.find("quick-catalog-title").is_some());
+    assert_eq!(
+        rt.state.agent.quick_query.text,
+        pointer.state.agent.quick_query.text
+    );
     assert!(rt.find("catalog-read-Applications").is_some());
     assert!(rt.find("catalog-read-System").is_none());
     tab_to(&mut rt, |path| path.ends_with("/quick-catalog-next"));

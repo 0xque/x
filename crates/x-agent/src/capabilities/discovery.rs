@@ -123,4 +123,17 @@ mod tests {
         assert_eq!(search_in_category("browser tab", Some("BROWSER")).len(), 3);
         assert!(search_in_category("browser tab", Some("Files")).is_empty());
     }
+
+    #[test]
+    fn unavailable_descriptors_keep_the_reason_and_evidence_contract() {
+        let item = super::super::by_id("files.compare_documents").unwrap();
+        let detail = item.detail_with(&super::super::Availability {
+            state: super::super::AvailabilityState::Unavailable,
+            reason: "missing scoped file descriptor support in this fixture".into(),
+        });
+        assert!(detail.contains("Availability: Unavailable"));
+        assert!(detail.contains("missing scoped file descriptor support"));
+        assert!(detail.contains("Evidence: Observation"));
+        assert!(!detail.contains("Confirmed"));
+    }
 }

@@ -25,6 +25,7 @@ pub(super) fn label(step: &Step, phase: Phase, live_permission: bool) -> Label {
             "pending" if matches!(phase, Phase::Completed | Phase::Failed) => ("○", "Skipped"),
             "pending" => ("○", "Queued"),
             "waiting_input" => ("○", "Waiting for your answer"),
+            "waiting_review" => ("○", "Approval required"),
             "waiting_for_permission" if live_permission => ("○", "Renewed approval required"),
             "waiting_for_permission" => ("○", "Approval review unavailable"),
             "running" => ("▸", "Running"),
@@ -34,6 +35,7 @@ pub(super) fn label(step: &Step, phase: Phase, live_permission: bool) -> Label {
             "launched" => ("→", "Launched; effect unverified"),
             "done" | "tested" => ("○", "Finished"),
             "failed" => ("✕", "Failed"),
+            "unverified" => ("✕", "Effect unverified"),
             "skipped" => ("○", "Skipped"),
             _ => ("○", "Status unavailable"),
         }
