@@ -14,9 +14,9 @@ npm run check      # strict TypeScript check + Vite production build
 npm run preview
 ```
 
-## Deploy to x.querencia.art
+## Deploy to x.0xque.com
 
-Vite outputs static files to `landing/dist/`. In your hosting provider's build configuration, use root directory `landing`, build command `npm install && npm run build`, and output directory `dist` (Node 22+). Retain the existing domain and DNS configuration. The `public/img/` tree mirrors the original image assets so existing relative `img/` paths still work.
+Vite outputs static files to `landing/dist/`. In your hosting provider's build configuration, use root directory `landing`, build command `npm install && npm run build`, and output directory `dist` (Node 22+). Use [x.0xque.com](https://x.0xque.com/) for new links. Keep the legacy `x.querencia.art` domain attached so existing links can continue to work. The `public/img/` tree mirrors the original image assets so existing relative `img/` paths still work.
 
 **Important:** If your host currently publishes `landing/` directly without a build step, update its build settings *before* deploying this branch. Browsers cannot run TSX from `index.html` unbuilt. This repository has no workflow that deploys X's landing automatically; the workflows in `site/` publish the unrelated Hex site.
 
