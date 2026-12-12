@@ -124,6 +124,10 @@ pub(in crate::rune_ui) fn review_runtime(
     task.steps[0].request.as_mut().unwrap().risk = ::x_agent::tools::Risk::Consequential;
     task.steps[0].detail =
         "Tea · due 2027-01-20 18:30:00 UTC\nRead notes · due 2027-01-20 19:00:00 UTC".into();
+    task_runtime(snapshot, dark, size, scale)
+}
+
+fn task_runtime(snapshot: Snapshot, dark: bool, size: (f32, f32), scale: f32) -> Runtime<Ui> {
     let mut ui = Ui::with(
         crate::app_settings::AppSettings::default(),
         crate::rune_ui::Service::Fixture(Vec::new()),
@@ -162,6 +166,40 @@ fn pending_receipts_are_visible_and_discard_removes_the_review_controls() {
     assert!(discarded.elements().iter().filter_map(|element| element.text.as_deref()).any(
         |label| label.contains("Mark 2 due reminders seen") && label.contains("Discarded")
     ));
+}
+
+#[test]
+fn note_review_displays_the_literal_until_discarded() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("hex-note-review-{}-{id}", std::process::id()));
+    let mut service = ::x_agent::service::Service::new(
+        Arc::new(::x_agent::hexcli::HexCli::default()),
+        Arc::new(::x_agent::service::RealLauncher),
+        None,
+    );
+    service.configure_note_storage(path.clone());
+    let task = service
+        .plan_spoken(
+            r#"create note named "Tea" with text "**Synthetic leaves**""#,
+            Mode::Actions,
+        )
+        .unwrap();
+    let review = task_runtime(service.snapshot(0), false, SIZE, 1.0);
+    assert!(review.find("agent-approve").is_some());
+    assert!(review.elements().iter().any(|element| {
+        element.path.ends_with("/step-review-detail-0")
+            && element.text.as_deref() == Some("**Synthetic leaves**")
+    }));
+    assert!(!path.exists());
+
+    service.cancel_foreground_task(task.id).unwrap();
+    let cancelled = task_runtime(service.snapshot(0), false, SIZE, 1.0);
+    assert!(cancelled.find("step-review-detail-0").is_none());
+    assert!(cancelled.find("agent-approve").is_none());
+    assert!(!path.exists());
 }
 
 #[test]

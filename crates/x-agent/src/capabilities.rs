@@ -1280,6 +1280,7 @@ registry! {
     COMPARE_DOCUMENT_FOLDERS: Action::Documents { command: crate::documents::Command::CompareFolders { .. } } => documents::COMPARE_FOLDERS;
     CREATE_NOTE: Action::Notes { command: crate::notes::Command::Create { .. } } => notes::CREATE_NOTE;
     APPEND_NOTE: Action::Notes { command: crate::notes::Command::Append { .. } } => notes::APPEND_NOTE;
+    RENAME_NOTE: Action::Notes { command: crate::notes::Command::Rename { .. } } => notes::RENAME_NOTE;
     READ_NOTE: Action::Notes { command: crate::notes::Command::Read { .. } } => notes::READ_NOTE;
     LIST_NOTES: Action::Notes { command: crate::notes::Command::List } => notes::LIST_NOTES;
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {

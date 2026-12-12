@@ -753,6 +753,17 @@ fn set_phase(s: &mut State, next: Phase) {
     s.phase = next;
     if let Some(t) = s.task.as_mut() {
         t.phase = next;
+        if matches!(next, Phase::Completed | Phase::Failed | Phase::Cancelled) {
+            for step in &mut t.steps {
+                if step.execution.is_none()
+                    && step.request.as_ref().is_some_and(|request| {
+                        matches!(request.capability, "notes.create" | "notes.append")
+                    })
+                {
+                    step.detail.clear();
+                }
+            }
+        }
         if let Some(notice) = TaskNotice::from_task(t) {
             s.notices
                 .lock()

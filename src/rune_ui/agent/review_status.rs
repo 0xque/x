@@ -47,6 +47,9 @@ pub(super) fn show_pending_detail(step: &Step, phase: Phase) -> bool {
     phase == Phase::AwaitingApproval
         && step.status == "pending"
         && step.request.as_ref().is_some_and(|request| {
-            matches!(request.capability, "timer.mark_seen" | "reminder.mark_seen")
+            matches!(
+                request.capability,
+                "timer.mark_seen" | "reminder.mark_seen" | "notes.create" | "notes.append"
+            )
         })
 }

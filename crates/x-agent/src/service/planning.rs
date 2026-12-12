@@ -745,7 +745,14 @@ impl Service {
         let task = Task {
             id,
             mode,
-            text: text.into(),
+            text: if actions
+                .iter()
+                .any(|request| request.note_literal().is_some())
+            {
+                "Review local note text".into()
+            } else {
+                text.into()
+            },
             steps,
             phase,
             error: None,
