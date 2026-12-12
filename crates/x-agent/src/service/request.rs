@@ -27,6 +27,7 @@ pub(super) struct ActionRequest {
     pub(super) close_target: Option<CloseTarget>,
     pub(super) timer_review: Option<super::timers::Review>,
     pub(super) document_review: Option<crate::documents::Review>,
+    pub(super) note_review: Option<crate::notes::Note>,
     pub(super) reference_expires: Option<std::time::Instant>,
 }
 
@@ -55,6 +56,7 @@ impl ActionRequest {
             close_target,
             timer_review: None,
             document_review: None,
+            note_review: None,
         }
     }
 
@@ -79,6 +81,22 @@ impl ActionRequest {
     }
 
     pub(super) fn title(&self) -> String {
+        if let Some(note) = &self.note_review {
+            let operation = if matches!(
+                self.action,
+                Action::Notes {
+                    command: crate::notes::Command::Append { .. }
+                }
+            ) {
+                "Append to"
+            } else {
+                "Read"
+            };
+            return format!(
+                "{operation} local note {:?} · revision {}",
+                note.title, note.revision
+            );
+        }
         if let Some(super::timers::Review::DueReminder(receipt)) = &self.timer_review
             && let Action::Timer {
                 command: crate::timers::Command::Snooze { until, .. },

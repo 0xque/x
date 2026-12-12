@@ -50,6 +50,7 @@ pub fn service() -> &'static Service {
         restore_execution_policy(&service);
         if let Ok(dir) = crate::app_paths::support_dir() {
             service.configure_timer_storage(dir.join(TIMER_STORAGE));
+            service.configure_note_storage(dir.join("x-notes"));
             if let Err(error) = service.configure_ledger(&dir) {
                 tracing::warn!(%error, "could not open X audit ledger");
             }

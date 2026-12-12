@@ -472,6 +472,20 @@ the applicable approval policy and the evidence the executor can provide.
 Changing the search clears the selected detail. The operator can reopen
 or refresh a descriptor to read its latest availability.
 
+### Owner-local Markdown notes
+
+`notes.create`, `notes.append`, `notes.read` and `notes.list` are direct,
+reviewed Actions. The app-owned notebook preserves quoted Markdown and
+case-insensitive titles. Appends and reads bind the exact note ID and
+revision. Append rechecks the prior contents under the writer lock, and
+an atomic state write and readback establish the new revision. New notes
+refuse conflicting titles.
+
+The notebook is bounded and stays in private X support storage. Note text
+is available in the selected task result. The event stream receives only a
+short status message, and the existing audit ledger records typed request
+metadata. This slice handles notes explicitly authored inside X.
+
 ### Reviewed local document checks
 
 `files.list_documents`, `files.checksum_document`, `files.verify_document`

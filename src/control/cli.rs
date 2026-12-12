@@ -1964,6 +1964,26 @@ mod tests {
     }
 
     #[test]
+    fn local_note_cli_status_shows_the_reviewed_markdown_result() {
+        let snapshot = serde_json::json!({
+            "task": {"id": 4, "phase": "completed", "steps": [{
+                "status": "launched",
+                "title": "Read local note Fixture",
+                "execution": {
+                    "state": "observed",
+                    "evidence": "local_note_observation",
+                    "message": "# Fixture\n\n**Synthetic note**"
+                }
+            }]},
+            "events": [{"text": "Local notebook result is available in the task"}],
+        });
+        let output = human::human_agent(&snapshot);
+        assert!(output.contains("[observed] Read local note Fixture"));
+        assert!(output.contains("# Fixture\n\n**Synthetic note**"));
+        assert_eq!(output.matches("**Synthetic note**").count(), 1);
+    }
+
+    #[test]
     fn github_ci_cli_requires_exact_account_and_head() {
         use clap::Parser;
 

@@ -270,7 +270,7 @@ pub fn normalize(phrase: &str) -> String {
 
 /// Whether a phrase already means something built in, so a workflow may not claim it.
 pub fn is_builtin_phrase(phrase: &str) -> bool {
-    if tools::is_document_request(phrase) {
+    if tools::is_document_request(phrase) || tools::is_note_request(phrase) {
         return true;
     }
     let phrase = normalize(phrase);

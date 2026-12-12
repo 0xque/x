@@ -338,6 +338,9 @@ impl Service {
                 Action::Documents { .. } => {
                     self.execute_document(request.document_review.as_ref(), stop)
                 }
+                Action::Notes { command } => {
+                    self.execute_note(command, request.note_review.as_ref(), stop)
+                }
                 Action::Type { .. } => {
                     let waited = match actions.get(i.wrapping_sub(1)) {
                         Some(launched) if launched.action.launches_window() => {

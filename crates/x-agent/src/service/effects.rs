@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use super::{AuditKind, Mode, Phase, Service, Task, audit_best_effort, emit};
-use crate::tools::{EffectState, ExecutionOutcome};
+use crate::tools::{EffectEvidence, EffectState, ExecutionOutcome};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,11 +96,12 @@ impl Service {
             step.execution = Some(outcome.clone());
         }
         audit_best_effort(&mut state, audit_kind, Some(index));
-        emit(
-            &mut state,
-            "result",
-            &format!("{} ({label})", outcome.message),
-        );
+        let message = if outcome.evidence == Some(EffectEvidence::LocalNoteObservation) {
+            "Local notebook result is available in the task"
+        } else {
+            &outcome.message
+        };
+        emit(&mut state, "result", &format!("{message} ({label})"));
         effect
     }
 

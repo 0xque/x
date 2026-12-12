@@ -1,15 +1,16 @@
 //! Owner-local named timers with bounded, atomically persisted expiry receipts.
 
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::cancellation::Cancellation;
+use crate::owner_file::open_file;
 
 const FORMAT_VERSION: u8 = 2;
 const MAX_RECORDS: usize = 64;
@@ -698,49 +699,11 @@ impl Store {
         file.persist(self.state_path())
             .map_err(|_| "Cannot publish timer state")?;
         #[cfg(unix)]
-        File::open(&self.directory)
+        fs::File::open(&self.directory)
             .and_then(|dir| dir.sync_all())
             .map_err(|error| format!("Cannot sync timer directory: {error}"))?;
         Ok(())
     }
-}
-
-fn open_file(path: &Path, create: bool) -> io::Result<File> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => {
-            return Err(io::Error::other("Expected a regular timer file"));
-        }
-        Ok(_) => (),
-        Err(error) if create && error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
-    }
-    let mut options = OpenOptions::new();
-    options.read(true).write(create).create(create);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::other("Expected a regular timer file"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::other("Timer files must be owner-only"));
-        }
-    }
-    Ok(file)
 }
 
 pub(crate) fn format_inbox(receipts: &[Receipt], now: u64) -> String {

@@ -284,7 +284,7 @@ pub(crate) fn prepare(
             StepAction::RunAction { phrase } => {
                 let actions = tools::plan_rules(phrase).ok_or("The action phrase is no longer understood")?;
                 if actions.iter().any(|action| matches!(action,
-                    Action::Window { .. } | Action::Computer { .. } | Action::Type { .. } | Action::Timer { .. } | Action::Documents { .. }
+                    Action::Window { .. } | Action::Computer { .. } | Action::Type { .. } | Action::Timer { .. } | Action::Documents { .. } | Action::Notes { .. }
                         | Action::Opencode | Action::Session { .. })) {
                     return Err("Use a typed window or harness node; interactive computer actions require their own scoped service plan".into());
                 }

@@ -6,6 +6,7 @@
 
 mod discovery;
 mod documents;
+mod notes;
 mod schedule;
 
 pub use discovery::{categories, search, search_in_category};
@@ -102,21 +103,6 @@ pub enum Verification {
     Observation,
     DeliveryOnly,
     RemoteReadback,
-}
-
-impl Verification {
-    pub fn evidence_label(self) -> &'static str {
-        match self {
-            Self::DispatchOnly => "Dispatch receipt",
-            Self::NativeReadback => "Native state readback",
-            Self::SystemReadback => "System state readback",
-            Self::ClipboardReadback => "Clipboard readback",
-            Self::OwnedFileWrite => "Readback of the written file",
-            Self::Observation => "Observation",
-            Self::DeliveryOnly => "Delivery receipt",
-            Self::RemoteReadback => "Remote state readback",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -356,6 +342,10 @@ impl Capability {
                         },
                     }
                 }
+                Requirement::LocalNotes => Availability {
+                    state: AvailabilityState::NeedsRuntime,
+                    reason: "owner-local note storage is checked at review".into(),
+                },
                 Requirement::LocalDocuments => Availability {
                     state: AvailabilityState::NeedsRuntime,
                     reason:
@@ -445,7 +435,7 @@ impl Capability {
         self.permissions.iter().any(|permission| {
             matches!(
                 permission,
-                Requirement::LocalTimers | Requirement::LocalDocuments
+                Requirement::LocalTimers | Requirement::LocalDocuments | Requirement::LocalNotes
             )
         })
     }
@@ -1288,6 +1278,10 @@ registry! {
     VERIFY_DOCUMENT: Action::Documents { command: crate::documents::Command::Verify { .. } } => documents::VERIFY;
     COMPARE_DOCUMENTS: Action::Documents { command: crate::documents::Command::Compare { .. } } => documents::COMPARE;
     COMPARE_DOCUMENT_FOLDERS: Action::Documents { command: crate::documents::Command::CompareFolders { .. } } => documents::COMPARE_FOLDERS;
+    CREATE_NOTE: Action::Notes { command: crate::notes::Command::Create { .. } } => notes::CREATE_NOTE;
+    APPEND_NOTE: Action::Notes { command: crate::notes::Command::Append { .. } } => notes::APPEND_NOTE;
+    READ_NOTE: Action::Notes { command: crate::notes::Command::Read { .. } } => notes::READ_NOTE;
+    LIST_NOTES: Action::Notes { command: crate::notes::Command::List } => notes::LIST_NOTES;
     FIND_NAMED_DOWNLOAD: Action::FindNamedDownload { .. } => Capability {
         id: "files.find_named_download",
         category: "Files",
