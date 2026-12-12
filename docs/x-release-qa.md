@@ -28,6 +28,15 @@ cargo test -p x-agent --test live -- --ignored --test-threads=1
 For Rune UI changes, regenerate and inspect golden screenshots on Linux,
 using the repository's `AGENTS.md` instructions before merging.
 
+## Experimental preview publication
+
+The existing Linux, macOS, and Windows preview builds run on qualifying
+pushes to `main` and retain their verification and Actions artifacts. To
+publish an unsigned experimental prerelease after owner approval, manually
+run the platform's preview workflow on `main` and enable
+`publish_preview`. The input defaults to off. The publication job still
+requires a successful build and verifies the downloaded artifacts.
+
 ## macOS source preview (unsigned)
 
 `x-macos-preview-<commit>` prereleases, when the macOS arm64 runner

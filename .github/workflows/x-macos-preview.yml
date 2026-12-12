@@ -4,6 +4,11 @@ name: X macOS arm64 preview (unsigned)
 # Not upstream Hex's signed release, notarized or a stable distribution.
 on:
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the unsigned experimental preview after verification
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/x-macos-preview.yml"
@@ -110,7 +115,7 @@ jobs:
 
   prerelease:
     name: Publish unsigned macOS preview
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_preview
     needs: macos-arm64
     runs-on: ubuntu-24.04
     permissions:
