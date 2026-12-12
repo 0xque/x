@@ -5,6 +5,11 @@ name: X Linux x64 preview (unsigned)
 # KDE support is experimental; a CI runner is not a Plasma desktop.
 on:
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the unsigned experimental preview after verification
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -99,7 +104,7 @@ jobs:
 
   prerelease:
     name: Publish experimental Linux binary
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_preview
     needs: linux-x64
     runs-on: ubuntu-24.04
     permissions:

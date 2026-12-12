@@ -5,6 +5,11 @@ name: X Windows 11 preview (unsigned)
 # per-user setup is unsigned. No signed release or updater feed is published.
 on:
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the unsigned experimental preview after verification
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -127,7 +132,7 @@ jobs:
 
   prerelease:
     name: Upload verified Windows preview to Releases
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_preview
     needs: windows-x64
     runs-on: ubuntu-24.04
     permissions:
