@@ -14,7 +14,9 @@ impl Service {
             .as_ref()
             .ok_or("Local notebook storage is unavailable")?;
         match command {
-            Command::Append { title, .. } | Command::Read { title } => store.find(title).map(Some),
+            Command::Append { title, .. }
+            | Command::Rename { title, .. }
+            | Command::Read { title } => store.find(title).map(Some),
             Command::Create { .. } | Command::List => Ok(None),
         }
     }
@@ -47,6 +49,14 @@ impl Service {
                         "Appended to local note {:?} at revision {revision}",
                         reviewed.title
                     ),
+                    EffectEvidence::OwnedFileWrite,
+                ))
+            }
+            Command::Rename { new_title, .. } => {
+                let reviewed = reviewed.ok_or("The note rename has no exact reviewed revision")?;
+                let revision = store.rename(reviewed, new_title, stop)?;
+                Ok(ExecutionOutcome::confirmed(
+                    format!("Renamed local note to {new_title:?} at revision {revision}"),
                     EffectEvidence::OwnedFileWrite,
                 ))
             }

@@ -23,6 +23,7 @@ const MAX_INPUT: usize = 1024;
 pub enum Command {
     Create { title: String, markdown: String },
     Append { title: String, markdown: String },
+    Rename { title: String, new_title: String },
     Read { title: String },
     List,
 }
@@ -62,6 +63,10 @@ impl Command {
                 }
                 Ok(())
             }
+            Self::Rename { title, new_title } => {
+                validate_title(title)?;
+                validate_title(new_title)
+            }
             Self::Read { title } => validate_title(title),
             Self::List => Ok(()),
         }
@@ -71,6 +76,9 @@ impl Command {
         match self {
             Self::Create { title, .. } => format!("Create local note {title:?}"),
             Self::Append { title, .. } => format!("Append to local note {title:?}"),
+            Self::Rename { title, new_title } => {
+                format!("Rename local note {title:?} to {new_title:?}")
+            }
             Self::Read { title } => format!("Read local note {title:?}"),
             Self::List => "List local notes".into(),
         }
@@ -105,6 +113,13 @@ impl Book {
             version: 1,
             notes: Vec::new(),
         }
+    }
+
+    fn reviewed_note_mut(&mut self, reviewed: &Note) -> Result<&mut Note, String> {
+        self.notes
+            .iter_mut()
+            .find(|note| **note == *reviewed)
+            .ok_or_else(|| "The exact reviewed note changed. Open a new review.".into())
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -195,11 +210,7 @@ impl Store {
         stop: &Cancellation,
     ) -> Result<u32, String> {
         self.update(stop, |book| {
-            let note = book
-                .notes
-                .iter_mut()
-                .find(|note| **note == *reviewed)
-                .ok_or("The exact reviewed note changed. Open a new review.")?;
+            let note = book.reviewed_note_mut(reviewed)?;
             if note.markdown.len() + 2 + markdown.len() > MAX_NOTE_BYTES {
                 return Err("The note has reached its 12 KiB limit".into());
             }
@@ -209,6 +220,34 @@ impl Store {
                 .ok_or("Note revision is out of range")?;
             note.markdown.push_str("\n\n");
             note.markdown.push_str(markdown);
+            Ok(note.revision)
+        })
+    }
+
+    pub(crate) fn rename(
+        &self,
+        reviewed: &Note,
+        new_title: &str,
+        stop: &Cancellation,
+    ) -> Result<u32, String> {
+        self.update(stop, |book| {
+            let key = new_title.to_lowercase();
+            let occupied = book
+                .notes
+                .iter()
+                .any(|note| note.id != reviewed.id && note.title.to_lowercase() == key);
+            let note = book.reviewed_note_mut(reviewed)?;
+            if occupied {
+                return Err(format!("A local note named {new_title:?} already exists"));
+            }
+            if note.title == new_title {
+                return Err("The local note already has the requested title".into());
+            }
+            note.revision = note
+                .revision
+                .checked_add(1)
+                .ok_or("Note revision is out of range")?;
+            note.title = new_title.into();
             Ok(note.revision)
         })
     }

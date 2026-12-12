@@ -1964,6 +1964,21 @@ mod tests {
     }
 
     #[test]
+    fn local_note_cli_displays_a_literal_only_while_pending() {
+        let mut snapshot = serde_json::json!({
+            "task": {"id": 4, "phase": "awaiting_approval", "steps": [{
+                "status": "pending",
+                "title": "Append to local note Fixture",
+                "request": {"capability": "notes.append"},
+                "detail": "**Synthetic change**"
+            }]},
+        });
+        assert!(human::human_agent(&snapshot).contains("    **Synthetic change**\n"));
+        snapshot["task"]["phase"] = serde_json::json!("cancelled");
+        assert!(!human::human_agent(&snapshot).contains("Synthetic change"));
+    }
+
+    #[test]
     fn local_note_cli_status_shows_the_reviewed_markdown_result() {
         let snapshot = serde_json::json!({
             "task": {"id": 4, "phase": "completed", "steps": [{

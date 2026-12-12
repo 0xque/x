@@ -60,7 +60,21 @@ impl ActionRequest {
         }
     }
 
+    pub(super) fn note_literal(&self) -> Option<&str> {
+        match &self.action {
+            Action::Notes {
+                command:
+                    crate::notes::Command::Create { markdown, .. }
+                    | crate::notes::Command::Append { markdown, .. },
+            } => Some(markdown),
+            _ => None,
+        }
+    }
+
     pub(super) fn review_detail(&self) -> String {
+        if let Some(markdown) = self.note_literal() {
+            return markdown.into();
+        }
         if let Some(super::timers::Review::MarkSeen(receipts)) = &self.timer_review {
             if matches!(
                 self.action,
@@ -81,21 +95,17 @@ impl ActionRequest {
     }
 
     pub(super) fn title(&self) -> String {
-        if let Some(note) = &self.note_review {
-            let operation = if matches!(
-                self.action,
-                Action::Notes {
-                    command: crate::notes::Command::Append { .. }
+        if let (Some(note), Action::Notes { command }) = (&self.note_review, &self.action) {
+            let title = match command {
+                crate::notes::Command::Append { .. } => {
+                    format!("Append to local note {:?}", note.title)
                 }
-            ) {
-                "Append to"
-            } else {
-                "Read"
+                crate::notes::Command::Rename { new_title, .. } => {
+                    format!("Rename local note {:?} to {new_title:?}", note.title)
+                }
+                _ => format!("Read local note {:?}", note.title),
             };
-            return format!(
-                "{operation} local note {:?} · revision {}",
-                note.title, note.revision
-            );
+            return format!("{title} · revision {}", note.revision);
         }
         if let Some(super::timers::Review::DueReminder(receipt)) = &self.timer_review
             && let Action::Timer {

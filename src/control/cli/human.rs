@@ -188,12 +188,12 @@ pub(super) fn human_agent(snapshot: &Value) -> String {
             }
             if matches!(
                 step.pointer("/request/capability").and_then(Value::as_str),
-                Some("timer.mark_seen" | "reminder.mark_seen")
+                Some("timer.mark_seen" | "reminder.mark_seen" | "notes.create" | "notes.append")
             ) && text(step, "status") == "pending"
                 && text(task, "phase") == "awaiting_approval"
             {
-                for name in text(step, "detail").lines() {
-                    out.push_str(&format!("    {name}\n"));
+                for line in text(step, "detail").lines() {
+                    out.push_str(&format!("    {line}\n"));
                 }
             }
         }

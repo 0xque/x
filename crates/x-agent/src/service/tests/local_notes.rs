@@ -39,6 +39,11 @@ fn reviewed_local_notes_create_append_list_read_and_survive_restart() {
         )
         .unwrap();
     assert_eq!(create.phase, Phase::AwaitingApproval);
+    assert_eq!(create.text, "Review local note text");
+    assert_eq!(
+        create.steps[0].detail,
+        "Use **fixture leaves** and then wait"
+    );
     assert_eq!(
         create.steps[0].request.as_ref().unwrap().capability,
         "notes.create"
@@ -159,8 +164,81 @@ fn note_intents_stay_private_and_discard_writes_nothing() {
     );
 
     let review = service.plan_spoken(phrase, Mode::Actions).unwrap();
+    assert_eq!(review.steps[0].detail, "Privately held");
     service.cancel_foreground_task(review.id).unwrap();
     assert!(service.approve(review.id).is_err());
+    assert!(service.snapshot(0).task.unwrap().steps[0].detail.is_empty());
     assert!(!path.exists());
     assert!(launcher.launched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reviewed_rename_preserves_the_note_and_rejects_stale_or_occupied_titles() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("notes");
+    let (first, launcher) = configured(&path);
+    let (second, _) = configured(&path);
+    approve(&first, r#"create note named "Tea" with text "**Leaves**""#);
+    let stale = first
+        .plan_spoken(r#"rename note named "Tea" to "Checklist""#, Mode::Actions)
+        .unwrap();
+    assert_eq!(
+        stale.steps[0].title,
+        r#"Rename local note "Tea" to "Checklist" · revision 1"#
+    );
+    assert_eq!(
+        stale.steps[0].request.as_ref().unwrap().capability,
+        "notes.rename"
+    );
+    approve(&second, r#"append to note named "Tea" with text "- Mug""#);
+    first.approve(stale.id).unwrap();
+    assert_eq!(
+        wait_for(&first, |snapshot| !snapshot.phase.is_busy()).phase,
+        Phase::Failed
+    );
+
+    let occupied = first
+        .plan_spoken(r#"rename note named "Tea" to "Checklist""#, Mode::Actions)
+        .unwrap();
+    approve(
+        &second,
+        r#"create note named "CHECKLIST" with text "Independent""#,
+    );
+    first.approve(occupied.id).unwrap();
+    let failure = wait_for(&first, |snapshot| !snapshot.phase.is_busy());
+    assert!(
+        failure
+            .task
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("already exists")
+    );
+    assert!(launcher.launched.lock().unwrap().is_empty());
+
+    first.set_trust_actions(true);
+    let fresh = first
+        .plan_spoken(r#"rename note named "Tea" to "Tea plans""#, Mode::Actions)
+        .unwrap();
+    first.approve_if_automatic(fresh.id).unwrap();
+    assert_eq!(first.snapshot(0).phase, Phase::AwaitingApproval);
+    first.approve(fresh.id).unwrap();
+    assert_eq!(
+        wait_for(&first, |snapshot| !snapshot.phase.is_busy()).action_outcome,
+        Some(ActionCompletion::Confirmed)
+    );
+    drop(first);
+    let (restarted, _) = configured(&path);
+    let read = approve(&restarted, r#"read note named "Tea plans""#);
+    assert_eq!(read_result(&read), "# Tea plans\n\n**Leaves**\n\n- Mug");
+    assert!(
+        restarted
+            .plan_spoken(r#"read note named "Tea""#, Mode::Actions)
+            .is_err()
+    );
+    let list = approve(&restarted, "list local notes");
+    assert_eq!(
+        read_result(&list),
+        "CHECKLIST · revision 1\nTea plans · revision 3"
+    );
 }

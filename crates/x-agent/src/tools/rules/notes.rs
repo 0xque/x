@@ -11,6 +11,7 @@ const PREFIXES: &[&str] = &[
     "read note",
     "create note",
     "append to note",
+    "rename note",
 ];
 
 pub(crate) fn is_request(text: &str) -> bool {
@@ -33,6 +34,12 @@ pub(super) fn parse(text: &str) -> Option<Command> {
         Command::Create {
             title: quoted(title)?,
             markdown: quoted(markdown)?,
+        }
+    } else if let Some(text) = strip(text, "rename note named ") {
+        let (title, new_title) = split(text, " to ")?;
+        Command::Rename {
+            title: quoted(title)?,
+            new_title: quoted(new_title)?,
         }
     } else {
         let (title, markdown) = split(strip(text, "append to note named ")?, " with text ")?;

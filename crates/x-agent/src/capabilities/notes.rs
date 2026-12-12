@@ -65,6 +65,22 @@ pub(super) const APPEND_NOTE: Capability = Capability {
     ..WRITE
 };
 
+pub(super) const RENAME_NOTE: Capability = Capability {
+    id: "notes.rename",
+    title: "Rename a reviewed local note",
+    description: "Change the title of the exact reviewed note revision.",
+    example: r#"rename note named "Tea" to "Tea checklist""#,
+    parameters: &[
+        TITLE,
+        Parameter {
+            name: "new_title",
+            kind: ParameterKind::Text,
+            description: "New quoted title that is available in the notebook",
+        },
+    ],
+    ..WRITE
+};
+
 pub(super) const READ_NOTE: Capability = Capability {
     id: "notes.read",
     title: "Read an exact local note",
