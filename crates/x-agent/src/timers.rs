@@ -1,7 +1,7 @@
 //! Owner-local named timers with bounded, atomically persisted expiry receipts.
 
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -699,7 +699,7 @@ impl Store {
         file.persist(self.state_path())
             .map_err(|_| "Cannot publish timer state")?;
         #[cfg(unix)]
-        File::open(&self.directory)
+        fs::File::open(&self.directory)
             .and_then(|dir| dir.sync_all())
             .map_err(|error| format!("Cannot sync timer directory: {error}"))?;
         Ok(())
