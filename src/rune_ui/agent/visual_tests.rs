@@ -170,8 +170,11 @@ fn pending_receipts_are_visible_and_discard_removes_the_review_controls() {
 
 #[test]
 fn note_review_displays_the_literal_until_discarded() {
-    let store = tempfile::tempdir().unwrap();
-    let path = store.path().join("notebook");
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("hex-note-review-{}-{id}", std::process::id()));
     let mut service = ::x_agent::service::Service::new(
         Arc::new(::x_agent::hexcli::HexCli::default()),
         Arc::new(::x_agent::service::RealLauncher),
